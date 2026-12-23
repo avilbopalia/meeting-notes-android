@@ -89,6 +89,18 @@ APP_BASE_NAME=${0##*/}
 APP_HOME=$( cd -P "${APP_HOME:-./}" > /dev/null && printf '%s
 ' "$PWD" ) || exit
 
+# Restore the Gradle wrapper jar from the checked-in base64 copy when absent.
+if [ ! -f "$APP_HOME/gradle/wrapper/gradle-wrapper.jar" ] && [ -f "$APP_HOME/gradle/wrapper/gradle-wrapper.jar.b64" ]; then
+    if command -v base64 >/dev/null 2>&1; then
+        base64 --decode "$APP_HOME/gradle/wrapper/gradle-wrapper.jar.b64" > "$APP_HOME/gradle/wrapper/gradle-wrapper.jar" || exit 1
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import base64,sys; open(sys.argv[2],"wb").write(base64.b64decode(open(sys.argv[1],"rb").read()))' "$APP_HOME/gradle/wrapper/gradle-wrapper.jar.b64" "$APP_HOME/gradle/wrapper/gradle-wrapper.jar" || exit 1
+    else
+        echo "Missing gradle-wrapper.jar and no base64/python3 available to restore it" >&2
+        exit 1
+    fi
+fi
+
 # Use the maximum available, or set MAX_FD != -1 to use that value.
 MAX_FD=maximum
 

@@ -1,3 +1,4 @@
+import java.net.URI
 import java.util.Properties
 
 plugins {
@@ -127,6 +128,90 @@ android {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Native Sherpa-onnx libraries are fetched from the pinned upstream release when
+// missing from a fresh checkout, then verified against fixed SHA-256 digests.
+val sherpaVersion = "1.12.35"
+val sherpaLibDir = layout.projectDirectory.dir("src/main/jniLibs/arm64-v8a").asFile
+val sherpaLibHashes = mapOf(
+    "libonnxruntime.so" to "e40f09d07dc53726b8bfbf48a7907673b8f86718a057655a62790a39874a7302",
+    "libsherpa-onnx-jni.so" to "8c1e31ac0a0643f179b2a73d5b248c1ef56305e4e5dc6e5e003a0a624c310988",
+)
+
+fun sha256Hex(file: File): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+val ensureSherpaLibs = tasks.register("ensureSherpaLibs") {
+    group = "build setup"
+    description = "Downloads pinned arm64-v8a Sherpa-onnx libraries when missing."
+    outputs.files(sherpaLibHashes.keys.map { File(sherpaLibDir, it) })
+    doLast {
+        val missing = sherpaLibHashes.filter { (name, expected) ->
+            val file = File(sherpaLibDir, name)
+            !file.isFile || file.length() == 0L || sha256Hex(file) != expected
+        }
+        if (missing.isEmpty()) return@doLast
+
+        val cacheDir = layout.buildDirectory.dir("sherpa-download").get().asFile.apply { mkdirs() }
+        val archive = File(cacheDir, "sherpa-onnx-v$sherpaVersion-android.tar.bz2")
+        if (!archive.isFile || archive.length() == 0L) {
+            val url = URI(
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/" +
+                    "v$sherpaVersion/sherpa-onnx-v$sherpaVersion-android.tar.bz2"
+            ).toURL()
+            logger.lifecycle("Downloading $url")
+            val connection = url.openConnection().apply {
+                connectTimeout = 30_000
+                readTimeout = 120_000
+            }
+            connection.getInputStream().use { input ->
+                archive.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+
+        val extractDir = File(cacheDir, "extract").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val process = ProcessBuilder(
+            "tar", "xjf", archive.absolutePath, "-C", extractDir.absolutePath,
+            "./jniLibs/arm64-v8a/libsherpa-onnx-jni.so",
+            "./jniLibs/arm64-v8a/libonnxruntime.so"
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        val exitCode = process.waitFor()
+        if (exitCode != 0) {
+            throw GradleException("Failed to extract Sherpa-onnx archive (exit $exitCode): $output")
+        }
+
+        sherpaLibDir.mkdirs()
+        for ((name, expected) in missing) {
+            val source = File(extractDir, "jniLibs/arm64-v8a/$name")
+            if (!source.isFile) throw GradleException("Missing $name in Sherpa-onnx archive")
+            val destination = File(sherpaLibDir, name)
+            source.copyTo(destination, overwrite = true)
+            val actual = sha256Hex(destination)
+            if (actual != expected) {
+                destination.delete()
+                throw GradleException("SHA-256 mismatch for $name: expected $expected, got $actual")
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == "preBuild" || it.name.contains("JniLibFolders") }.configureEach {
+    dependsOn(ensureSherpaLibs)
 }
 
 dependencies {

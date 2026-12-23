@@ -74,8 +74,11 @@ in `~/.gradle/gradle.properties` (see `ARCHITECTURE.md`). On a normal x86-64
 machine, delete that property and build as usual. JDK 21, SDK platform 35.
 
 Sherpa-onnx: Kotlin API sources vendored from `k2-fsa/sherpa-onnx v1.12.35`
-(`app/src/main/java/com/k2fsa/sherpa/onnx/`, Apache-2.0) with the official
-arm64 `libsherpa-onnx-jni.so` + matched `libonnxruntime.so` in `jniLibs`.
+(`app/src/main/java/com/k2fsa/sherpa/onnx/`, Apache-2.0). The official arm64
+`libsherpa-onnx-jni.so` + matched `libonnxruntime.so` are downloaded from that
+pinned upstream release on the first build (into `app/src/main/jniLibs/arm64-v8a/`)
+and verified against fixed SHA-256 digests; the build also restores the Gradle
+wrapper jar from its checked-in base64 copy on first `./gradlew` run.
 
 ## Known v1 limits
 

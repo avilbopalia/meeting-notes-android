@@ -4,6 +4,8 @@
 build/
 app/build/
 local.properties
+app/src/main/jniLibs/
+gradle/wrapper/gradle-wrapper.jar
 captures/
 .externalNativeBuild/
 .cxx/

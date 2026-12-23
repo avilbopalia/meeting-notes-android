@@ -35,6 +35,11 @@ set APP_HOME=%DIRNAME%
 @rem Resolve any "." and ".." in APP_HOME to make it shorter.
 for %%i in ("%APP_HOME%") do set APP_HOME=%%~fi
 
+@rem Restore the Gradle wrapper jar from the checked-in base64 copy when absent.
+if not exist "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" if exist "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar.b64" (
+  powershell -NoProfile -Command "[IO.File]::WriteAllBytes('%APP_HOME%\gradle\wrapper\gradle-wrapper.jar', [Convert]::FromBase64String([IO.File]::ReadAllText('%APP_HOME%\gradle\wrapper\gradle-wrapper.jar.b64')))"
+)
+
 @rem Add default JVM options here. You can also use JAVA_OPTS and GRADLE_OPTS to pass JVM options to this script.
 set DEFAULT_JVM_OPTS="-Xmx64m" "-Xms64m"
 
