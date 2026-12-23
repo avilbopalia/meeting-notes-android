@@ -81,6 +81,49 @@ private val LightColors = lightColorScheme(
     onErrorContainer = Color(0xFF410E0B),
 )
 
+/**
+ * Flexoki Light: warm offwhite paper (#FFFCF0), ink text and blue accent from
+ * Steph Ango's Flexoki palette, matching the omalauncher flexoki-light theme.
+ */
+private val FlexokiLightColors = lightColorScheme(
+    primary = Color(0xFF205EA6),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDCE7F2),
+    onPrimaryContainer = Color(0xFF0B2C4D),
+    inversePrimary = Color(0xFF9DBFDF),
+    secondary = Color(0xFF24837B),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFD9EBE7),
+    onSecondaryContainer = Color(0xFF0A3A35),
+    tertiary = Color(0xFFA02F6F),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFF5DFE9),
+    onTertiaryContainer = Color(0xFF4B1032),
+    background = Color(0xFFFFFCF0),
+    onBackground = Color(0xFF100F0F),
+    surface = Color(0xFFFFFCF0),
+    onSurface = Color(0xFF100F0F),
+    surfaceVariant = Color(0xFFF2EFE4),
+    onSurfaceVariant = Color(0xFF6F6E69),
+    surfaceTint = Color(0xFF205EA6),
+    inverseSurface = Color(0xFF2E2D2B),
+    inverseOnSurface = Color(0xFFF2EFE4),
+    error = Color(0xFFAF3029),
+    onError = Color.White,
+    errorContainer = Color(0xFFF7DED9),
+    onErrorContainer = Color(0xFF4A100C),
+    outline = Color(0xFFCECDC3),
+    outlineVariant = Color(0xFFE6E4D9),
+    scrim = Color(0xFF100F0F),
+    surfaceBright = Color(0xFFFFFCF0),
+    surfaceContainerLowest = Color(0xFFFFFCF0),
+    surfaceContainerLow = Color(0xFFFFFCF0),
+    surfaceContainer = Color(0xFFF2EFE4),
+    surfaceContainerHigh = Color(0xFFF2EFE4),
+    surfaceContainerHighest = Color(0xFFE6E4D9),
+    surfaceDim = Color(0xFFE6E4D9),
+)
+
 private val BaseTypography = Typography(
     headlineSmall = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold),
     titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
@@ -140,13 +183,13 @@ fun MeetingNotesTheme(
     fontFamily: AppFontFamily = AppFontFamily.SANS,
     content: @Composable () -> Unit,
 ) {
-    val dark = when (themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+    val dark = themeMode.isDark(isSystemInDarkTheme())
+    val colorScheme = when (themeMode) {
+        ThemeMode.FLEXOKI_LIGHT -> FlexokiLightColors
+        else -> if (dark) DarkColors else LightColors
     }
     MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
+        colorScheme = colorScheme,
         typography = scaledTypography(fontScale.factor, fontFamily),
         shapes = AppShapes,
         content = content,

@@ -4,7 +4,7 @@ Native Kotlin Android meeting recorder (successor to the omalauncher OWL app
 `minutes.owl`). Bot-free, phone-native: offline on-device speech recognition,
 proactive live AI participant ("Galadriel"), audio kept locally.
 
-**Current baseline:** v1.0.5 (versionCode 30). Update this file when features
+**Current baseline:** v1.0.6 (versionCode 31). Update this file when features
 change: move items between Implemented and Pending.
 
 ## Implemented
@@ -67,7 +67,7 @@ change: move items between Implemented and Pending.
 ### Platform & settings
 - Home widget (latest meeting glance, tap opens app) and Quick Settings tile
   (record / stop / resume)
-- Appearance: Theme (System/Light/Dark), text size S/M/L/XL, font Sans/Serif/Mono
+- Appearance: Theme (System/Light/Flexoki Light/Dark), text size S/M/L/XL, font Sans/Serif/Mono
 - Battery-optimisation flow (system settings flow, Samsung-aware Unrestricted hint),
   overlay permission flow
 - LLM: any OpenAI-compatible endpoint (default OpenCode Go, BYOK encrypted on

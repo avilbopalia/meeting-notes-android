@@ -19,7 +19,18 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 enum class LlmProvider { OPENCODE_GO, LOCAL }
 enum class EnginePref { AUTO, SHERPA, ANDROID }
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    FLEXOKI_LIGHT("Flexoki Light"),
+    DARK("Dark");
+
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        LIGHT, FLEXOKI_LIGHT -> false
+        DARK -> true
+    }
+}
 
 enum class FontScale(val factor: Float, val label: String) {
     SMALL(0.9f, "Small"),

@@ -66,11 +66,7 @@ class MainActivity : ComponentActivity() {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = AppViewModel(app) as T
             })
             val settings by viewModel.settings.collectAsStateWithLifecycle()
-            val isDark = when (settings.themeMode) {
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-            }
+            val isDark = settings.themeMode.isDark(isSystemInDarkTheme())
             DisposableEffect(isDark) {
                 enableEdgeToEdge(
                     statusBarStyle = if (isDark) {

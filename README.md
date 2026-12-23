@@ -39,6 +39,8 @@ See `ARCHITECTURE.md` for the design and decisions.
 - **Library** with title + full-text transcript search, **Detail** with Transcript
   (auto chapters, speaker labels) / Minutes / Galadriel / Ask AI / Audio tabs,
   rename, delete, share, copy, save `.md` to `Download/MeetingNotes/`, share audio.
+- **Appearance** — System / Light / Flexoki Light / Dark themes (Flexoki Light uses
+  the warm offwhite paper palette), four text sizes, and Sans / Serif / Monospace fonts.
 
 ## First-run setup
 
