@@ -1,0 +1,642 @@
+package com.meetingnotes.app.stt
+
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineStream
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+interface SttEngine {
+    val label: String
+
+    fun start(
+        onPartial: (String) -> Unit,
+        onSegment: (text: String, startMs: Long, endMs: Long) -> Unit,
+        onError: (String) -> Unit,
+    )
+
+    /** Sherpa only: feed 16 kHz mono PCM floats from the audio thread. */
+    fun acceptPcm(samples: FloatArray, elapsedMs: Long) {}
+
+    /** Finalize the current utterance as a segment (used on pause). Default: no-op. */
+    fun flushSegment() {}
+
+    /** Rebase this engine's internal clock (used after a pause/resume cycle). Default: no-op. */
+    fun setElapsedBase(baseMs: Long) {}
+
+    fun stop()
+}
+
+/**
+ * Offline streaming recognizer (sherpa-onnx Zipformer).
+ *
+ * PCM handoff is a bounded queue consumed by a dedicated decode thread, so slow
+ * JNI decoding never blocks the microphone capture thread (and stop() never
+ * waits forever on the audio thread holding the recognizer lock). acceptPcm()
+ * drops the oldest queued frame when full rather than blocking capture.
+ */
+class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
+    override val label: String = "Sherpa-onnx ${models.model.label} (offline)"
+
+    private val lock = Any()
+    private var recognizer: OnlineRecognizer? = null
+    private var stream: OnlineStream? = null
+    private var onPartial: ((String) -> Unit)? = null
+    private var onSegment: ((String, Long, Long) -> Unit)? = null
+    private var onError: ((String) -> Unit)? = null
+    private var lastPartial: String = ""
+    private var segmentStartMs: Long = 0
+    private var lastElapsedMs: Long = 0
+    private var lastErrorReportMs: Long = 0
+
+    private data class Frame(val samples: FloatArray, val elapsedMs: Long)
+
+    private val pcmQueue = LinkedBlockingQueue<Frame>(200)
+    @Volatile private var running = false
+    private var decodeThread: Thread? = null
+
+    override fun start(
+        onPartial: (String) -> Unit,
+        onSegment: (String, Long, Long) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        this.onPartial = onPartial
+        this.onSegment = onSegment
+        this.onError = onError
+        try {
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            val config = OnlineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = models.encoder.absolutePath,
+                        decoder = models.decoder.absolutePath,
+                        joiner = models.joiner.absolutePath,
+                    ),
+                    tokens = models.tokens.absolutePath,
+                    numThreads = threads,
+                    provider = "cpu",
+                ),
+                endpointConfig = EndpointConfig(
+                    rule1 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 2.4f, minUtteranceLength = 0f),
+                    rule2 = EndpointRule(mustContainNonSilence = true, minTrailingSilence = 1.2f, minUtteranceLength = 0f),
+                    rule3 = EndpointRule(mustContainNonSilence = false, minTrailingSilence = 0f, minUtteranceLength = 25f),
+                ),
+                enableEndpoint = true,
+                decodingMethod = "greedy_search",
+                maxActivePaths = 4,
+            )
+            val rec = OnlineRecognizer(null, config)
+            synchronized(lock) {
+                recognizer = rec
+                stream = rec.createStream()
+            }
+        } catch (t: Throwable) {
+            onError("Sherpa recognizer failed to start: ${t.message ?: t.javaClass.simpleName}")
+            return
+        }
+        running = true
+        decodeThread = Thread({ decodeLoop() }, "sherpa-decode")
+            .apply { isDaemon = true; priority = Thread.MAX_PRIORITY - 2; start() }
+    }
+
+    private fun reportDecodeError(t: Throwable) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastErrorReportMs >= ERROR_THROTTLE_MS) {
+            lastErrorReportMs = now
+            onError?.invoke("Speech decode error: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun decodeLoop() {
+        while (running || pcmQueue.isNotEmpty()) {
+            val frame = try {
+                pcmQueue.poll(50, TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                break
+            } ?: continue
+            synchronized(lock) {
+                val rec = recognizer ?: return
+                val streamLocal = stream ?: return
+                lastElapsedMs = frame.elapsedMs
+                runCatching {
+                    streamLocal.acceptWaveform(frame.samples, 16000)
+                    if (!running && pcmQueue.size > PARTIAL_BACKLOG_LIMIT) {
+                        return@runCatching
+                    }
+                    while (rec.isReady(streamLocal)) rec.decode(streamLocal)
+                    val text = rec.getResult(streamLocal).text.trim()
+                    if (running && text != lastPartial) {
+                        lastPartial = text
+                        onPartial?.invoke(text)
+                    }
+                    if (rec.isEndpoint(streamLocal)) {
+                        if (text.isNotBlank()) onSegment?.invoke(text, segmentStartMs, frame.elapsedMs)
+                        rec.reset(streamLocal)
+                        lastPartial = ""
+                        segmentStartMs = frame.elapsedMs
+                        if (running) onPartial?.invoke("")
+                    }
+                }.onFailure { reportDecodeError(it) }
+            }
+        }
+    }
+
+    override fun flushSegment() {
+        synchronized(lock) {
+            val rec = recognizer ?: return
+            val streamLocal = stream ?: return
+            runCatching {
+                while (rec.isReady(streamLocal)) rec.decode(streamLocal)
+                val text = rec.getResult(streamLocal).text.trim()
+                if (text.isNotBlank()) onSegment?.invoke(text, segmentStartMs, lastElapsedMs)
+                rec.reset(streamLocal)
+                lastPartial = ""
+                segmentStartMs = lastElapsedMs
+                onPartial?.invoke("")
+            }.onFailure { reportDecodeError(it) }
+        }
+    }
+
+    override fun acceptPcm(samples: FloatArray, elapsedMs: Long) {
+        if (!running) return
+        if (!pcmQueue.offer(Frame(samples, elapsedMs))) {
+            pcmQueue.poll() // drop oldest frame: capture must never block on decode
+            pcmQueue.offer(Frame(samples, elapsedMs))
+            droppedFrames++
+            reportDropIfDue()
+        }
+    }
+
+    private var droppedFrames: Int = 0
+    private var lastDropReportMs: Long = 0L
+    private fun reportDropIfDue() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDropReportMs >= ERROR_THROTTLE_MS) {
+            lastDropReportMs = now
+            onError?.invoke("Speech decode falling behind — $droppedFrames frames dropped (audio may have gaps)")
+        }
+    }
+
+    override fun stop() {
+        running = false
+        val thread = decodeThread
+        thread?.join(5_000)
+        if (thread?.isAlive == true) {
+            thread.interrupt()
+            thread.join(1_000)
+        }
+        decodeThread = null
+        synchronized(lock) {
+            val rec = recognizer
+            val streamLocal = stream
+            if (rec != null && streamLocal != null) {
+                runCatching {
+                    streamLocal.inputFinished()
+                    while (rec.isReady(streamLocal)) rec.decode(streamLocal)
+                    val text = rec.getResult(streamLocal).text.trim()
+                    if (text.isNotBlank()) onSegment?.invoke(text, segmentStartMs, lastElapsedMs)
+                }.onFailure { reportDecodeError(it) }
+            }
+            runCatching { streamLocal?.release() }
+            runCatching { rec?.release() }
+            stream = null
+            recognizer = null
+        }
+        pcmQueue.clear()
+    }
+
+    private companion object {
+        const val PARTIAL_BACKLOG_LIMIT = 40
+        const val ERROR_THROTTLE_MS = 10_000L
+    }
+}
+
+/**
+ * Offline (non-streaming) NeMo Parakeet-TDT recognizer, segment-simulated:
+ * PCM frames queue to a decode thread; an energy VAD cuts segments at
+ * ~1.2 s of trailing silence (or 25 s max), each segment is decoded in one
+ * shot via OfflineRecognizer. Partials re-decode the in-progress segment
+ * every ~3 s when running and queue backlog is healthy. Heavier + more accurate
+ * than Zipformer; capture thread never blocks (queue drops oldest frames when full).
+ */
+class ParakeetSttEngine(private val files: ModelFiles) : SttEngine {
+    override val label: String = "Sherpa-onnx Parakeet (offline)"
+
+    private val lock = Any()
+    private var recognizer: OfflineRecognizer? = null
+    private var onPartial: ((String) -> Unit)? = null
+    private var onSegment: ((String, Long, Long) -> Unit)? = null
+    private var onError: ((String) -> Unit)? = null
+
+    private data class Frame(val samples: FloatArray, val elapsedMs: Long)
+
+    private val pcmQueue = LinkedBlockingQueue<Frame>(200)
+    @Volatile private var running = false
+    private var decodeThread: Thread? = null
+
+    // Current segment audio (grown on demand; capped by the 25 s endpoint).
+    private var segBuf = FloatArray(16_000 * 30)
+    private var segLen = 0
+    private var segmentStartMs: Long = 0
+    private var lastElapsedMs: Long = 0
+    private var silenceRunMs: Long = 0
+    private var lastPartialText: String = ""
+    private var lastPartialAtMs: Long = 0
+    private var lastErrorReportMs: Long = 0
+
+    override fun start(
+        onPartial: (String) -> Unit,
+        onSegment: (String, Long, Long) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        this.onPartial = onPartial
+        this.onSegment = onSegment
+        this.onError = onError
+        try {
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            val config = OfflineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                modelConfig = OfflineModelConfig(
+                    transducer = OfflineTransducerModelConfig(
+                        encoder = files.encoder.absolutePath,
+                        decoder = files.decoder.absolutePath,
+                        joiner = files.joiner.absolutePath,
+                    ),
+                    tokens = files.tokens.absolutePath,
+                    numThreads = threads,
+                    provider = "cpu",
+                    modelType = "transducer",
+                ),
+                decodingMethod = "greedy_search",
+                maxActivePaths = 4,
+            )
+            synchronized(lock) { recognizer = OfflineRecognizer(null, config) }
+        } catch (t: Throwable) {
+            onError("Parakeet recognizer failed to start: ${t.message ?: t.javaClass.simpleName}")
+            return
+        }
+        running = true
+        decodeThread = Thread({ decodeLoop() }, "parakeet-decode")
+            .apply { isDaemon = true; priority = Thread.MAX_PRIORITY - 2; start() }
+    }
+
+    override fun acceptPcm(samples: FloatArray, elapsedMs: Long) {
+        if (!running) return
+        if (!pcmQueue.offer(Frame(samples, elapsedMs))) {
+            pcmQueue.poll() // drop oldest: capture must never block on decode
+            pcmQueue.offer(Frame(samples, elapsedMs))
+            droppedFrames++
+            reportDropIfDue()
+        }
+    }
+
+    private var droppedFrames: Int = 0
+    private var lastDropReportMs: Long = 0L
+    private fun reportDropIfDue() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDropReportMs >= ERROR_THROTTLE_MS) {
+            lastDropReportMs = now
+            onError?.invoke("Speech decode falling behind — $droppedFrames frames dropped (audio may have gaps)")
+        }
+    }
+
+    override fun flushSegment() {
+        synchronized(lock) {
+            if (segLen > 0) finishSegmentLocked(lastElapsedMs)
+        }
+    }
+
+    override fun stop() {
+        running = false
+        val thread = decodeThread
+        thread?.join(5_000)
+        if (thread?.isAlive == true) {
+            thread.interrupt()
+            thread.join(1_000)
+        }
+        decodeThread = null
+        synchronized(lock) {
+            runCatching { if (segLen > 0) finishSegmentLocked(lastElapsedMs) }
+                .onFailure { reportDecodeError(it) }
+            runCatching { recognizer?.release() }
+            recognizer = null
+        }
+        pcmQueue.clear()
+        segLen = 0
+    }
+
+    private fun reportDecodeError(t: Throwable) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastErrorReportMs >= ERROR_THROTTLE_MS) {
+            lastErrorReportMs = now
+            onError?.invoke("Speech decode error: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun decodeLoop() {
+        while (running || pcmQueue.isNotEmpty()) {
+            val frame = try {
+                pcmQueue.poll(50, TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                break
+            } ?: continue
+            synchronized(lock) {
+                if (recognizer == null) return
+                lastElapsedMs = frame.elapsedMs
+                appendSamples(frame.samples)
+                val frameMs = (frame.samples.size / 16).toLong().coerceAtLeast(1)
+                val rms = frameEnergy(frame.samples)
+                if (rms > 0.01f) silenceRunMs = 0 else silenceRunMs += frameMs
+                val segMs = segLen / 16L
+                when {
+                    segLen > 0 && silenceRunMs >= 1_200 -> finishSegmentLocked(frame.elapsedMs)
+                    segMs >= 25_000 -> finishSegmentLocked(frame.elapsedMs)
+                    running && pcmQueue.size <= PARTIAL_BACKLOG_LIMIT &&
+                        segMs >= 1_500 && frame.elapsedMs - lastPartialAtMs >= 3_000 ->
+                        decodePartialLocked(frame.elapsedMs)
+                }
+            }
+        }
+    }
+
+    private fun appendSamples(samples: FloatArray) {
+        if (segLen == 0) segmentStartMs = lastElapsedMs
+        if (segLen + samples.size > segBuf.size) {
+            segBuf = segBuf.copyOf(maxOf(segBuf.size * 2, segLen + samples.size))
+        }
+        samples.copyInto(segBuf, segLen)
+        segLen += samples.size
+    }
+
+    private fun frameEnergy(samples: FloatArray): Float {
+        if (samples.isEmpty()) return 0f
+        var sum = 0.0
+        for (v in samples) sum += v.toDouble() * v
+        return kotlin.math.sqrt(sum / samples.size).toFloat()
+    }
+
+    private fun decodeAudioLocked(audio: FloatArray): String {
+        val rec = recognizer ?: return ""
+        val stream = rec.createStream()
+        return try {
+            stream.acceptWaveform(audio, 16000)
+            rec.decode(stream)
+            rec.getResult(stream).text.trim()
+        } finally {
+            runCatching { stream.release() }
+        }
+    }
+
+    private fun decodePartialLocked(nowMs: Long) {
+        lastPartialAtMs = nowMs
+        val text = runCatching { decodeAudioLocked(segBuf.copyOf(segLen)) }
+            .onFailure { reportDecodeError(it) }
+            .getOrDefault("")
+        if (text.isNotBlank() && text != lastPartialText) {
+            lastPartialText = text
+            onPartial?.invoke(text)
+        }
+    }
+
+    private fun finishSegmentLocked(endMs: Long) {
+        if (segLen == 0) return
+        val audio = segBuf.copyOf(segLen)
+        val start = segmentStartMs
+        segLen = 0
+        silenceRunMs = 0
+        lastPartialText = ""
+        val text = runCatching { decodeAudioLocked(audio) }
+            .onFailure { reportDecodeError(it) }
+            .getOrDefault("")
+        if (text.isNotBlank()) onSegment?.invoke(text, start, endMs)
+        segmentStartMs = endMs
+        onPartial?.invoke("")
+    }
+
+    private companion object {
+        const val PARTIAL_BACKLOG_LIMIT = 40
+        const val ERROR_THROTTLE_MS = 10_000L
+    }
+}
+
+/**
+ * Fallback: Android's own SpeechRecognizer (on-device when available, else the
+ * default service). Sessions are restarted after every result/error — that is
+ * inherent to this API, which is why sherpa is primary. This engine owns the
+ * microphone itself, so no parallel AudioRecord/AAC capture is possible.
+ *
+ * Every session carries a generation token. Callbacks, delayed restarts, and
+ * destroy calls from a superseded session are ignored, so a late callback from
+ * a stopped session can never destroy or feed the current session.
+ */
+class AndroidSttEngine(
+    private val context: Context,
+    private val languageTag: String = "",
+) : SttEngine {
+    override val label: String = "Android SpeechRecognizer"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
+    private var recognizer: SpeechRecognizer? = null
+    @Volatile private var running = false
+    private var generation: Long = 0L
+    @Volatile private var startRealtimeMs: Long = 0
+    /** Accumulated elapsed time from before a pause, so resumed sessions continue the timeline. */
+    @Volatile private var baseElapsedMs: Long = 0
+    private var sessionStartMs: Long = 0
+    private var consecutiveErrors: Int = 0
+    private var onPartialCb: ((String) -> Unit)? = null
+    private var onSegmentCb: ((String, Long, Long) -> Unit)? = null
+    private var onErrorCb: ((String) -> Unit)? = null
+
+    override fun start(
+        onPartial: (String) -> Unit,
+        onSegment: (String, Long, Long) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        onPartialCb = onPartial
+        onSegmentCb = onSegment
+        onErrorCb = onError
+        val gen: Long
+        val old: SpeechRecognizer?
+        synchronized(stateLock) {
+            consecutiveErrors = 0
+            running = true
+            generation += 1
+            gen = generation
+            old = recognizer
+            recognizer = null
+            startRealtimeMs = SystemClock.elapsedRealtime()
+        }
+        mainHandler.removeCallbacksAndMessages(null)
+        if (old != null) {
+            mainHandler.post { runCatching { old.destroy() } }
+        }
+        mainHandler.post { startSession(gen) }
+    }
+
+    private fun elapsed() = baseElapsedMs + (SystemClock.elapsedRealtime() - startRealtimeMs)
+
+    override fun setElapsedBase(baseMs: Long) {
+        synchronized(stateLock) {
+            baseElapsedMs = baseMs
+            startRealtimeMs = SystemClock.elapsedRealtime()
+        }
+    }
+
+    private fun isCurrent(gen: Long): Boolean = synchronized(stateLock) {
+        running && generation == gen
+    }
+
+    private fun startSession(gen: Long) {
+        if (!isCurrent(gen)) return
+        sessionStartMs = elapsed()
+        val rec = try {
+            if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }
+        } catch (t: Throwable) {
+            reportStartFailure(gen, t)
+            return
+        }
+        synchronized(stateLock) {
+            if (!running || generation != gen) {
+                runCatching { rec.destroy() }
+                return
+            }
+            recognizer = rec
+        }
+        val listener = object : RecognitionListener {
+            override fun onResults(results: Bundle?) {
+                if (!isCurrent(gen)) return
+                consecutiveErrors = 0
+                val text = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()?.trim().orEmpty()
+                if (text.isNotBlank()) onSegmentCb?.invoke(text, sessionStartMs, elapsed())
+                onPartialCb?.invoke("")
+                destroyRecognizer(rec)
+                restartSoon(gen, NORMAL_RESTART_DELAY_MS)
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (!isCurrent(gen)) return
+                consecutiveErrors = 0
+                val text = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()?.trim().orEmpty()
+                onPartialCb?.invoke(text)
+            }
+
+            override fun onError(error: Int) {
+                if (!isCurrent(gen)) return
+                onPartialCb?.invoke("")
+                destroyRecognizer(rec)
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH,
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                    SpeechRecognizer.ERROR_CLIENT -> {
+                        consecutiveErrors = 0
+                        restartSoon(gen, NORMAL_RESTART_DELAY_MS)
+                    }
+                    else -> {
+                        consecutiveErrors += 1
+                        val delayMs = minOf(
+                            MAX_BACKOFF_DELAY_MS,
+                            NORMAL_RESTART_DELAY_MS * (1L shl (consecutiveErrors - 1).coerceAtMost(5)),
+                        )
+                        onErrorCb?.invoke("Recognizer error $error (retrying)")
+                        restartSoon(gen, delayMs)
+                    }
+                }
+            }
+
+            override fun onEndOfSpeech() = Unit
+            override fun onBeginningOfSpeech() = Unit
+            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onRmsChanged(rmsdB: Float) = Unit
+            override fun onBufferReceived(buffer: ByteArray?) = Unit
+            override fun onEvent(eventType: Int, params: Bundle?) = Unit
+        }
+        try {
+            rec.setRecognitionListener(listener)
+            val effectiveLanguage = languageTag.trim().ifEmpty { Locale.getDefault().toLanguageTag() }
+            val intent = android.content.Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, effectiveLanguage)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
+            rec.startListening(intent)
+        } catch (t: Throwable) {
+            destroyRecognizer(rec)
+            reportStartFailure(gen, t)
+        }
+    }
+
+    private fun reportStartFailure(gen: Long, t: Throwable) {
+        if (!isCurrent(gen)) return
+        consecutiveErrors += 1
+        val delayMs = minOf(
+            MAX_BACKOFF_DELAY_MS,
+            NORMAL_RESTART_DELAY_MS * (1L shl (consecutiveErrors - 1).coerceAtMost(5)),
+        )
+        onErrorCb?.invoke("Could not start Android recognizer: ${t.message}")
+        restartSoon(gen, delayMs)
+    }
+
+    private fun restartSoon(gen: Long, delayMs: Long = NORMAL_RESTART_DELAY_MS) {
+        if (!isCurrent(gen)) return
+        mainHandler.postDelayed({ startSession(gen) }, delayMs)
+    }
+
+    private fun destroyRecognizer(rec: SpeechRecognizer?) {
+        if (rec == null) return
+        synchronized(stateLock) {
+            if (recognizer === rec) recognizer = null
+        }
+        runCatching { rec.destroy() }
+    }
+
+    override fun stop() {
+        val old: SpeechRecognizer?
+        synchronized(stateLock) {
+            running = false
+            generation += 1
+            old = recognizer
+            recognizer = null
+        }
+        mainHandler.removeCallbacksAndMessages(null)
+        if (old != null) {
+            mainHandler.post { runCatching { old.destroy() } }
+        }
+    }
+
+    private companion object {
+        const val NORMAL_RESTART_DELAY_MS = 250L
+        const val MAX_BACKOFF_DELAY_MS = 5_000L
+    }
+}

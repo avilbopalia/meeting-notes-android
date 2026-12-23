@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Meeting Notes</string>
+    <string name="widget_description">Latest meeting at a glance — tap to open Meeting Notes</string>
+    <string name="widget_meta_default">Tap to open</string>
+    <string name="widget_status_ready">Ready</string>
+    <string name="tile_label">Record meeting</string>
+    <string name="overlay_title">GALADRIEL</string>
+    <string name="overlay_close">✕</string>
+    <string name="overlay_close_cd">Close Galadriel overlay</string>
+    <string name="overlay_web_on">Web search ON</string>
+    <string name="overlay_web_off">Web search OFF</string>
+    <string name="overlay_waiting">Say “Galadriel” to ask me anything</string>
+    <string name="overlay_thinking">Galadriel is thinking…</string>
+    <string name="overlay_kind_question">Question</string>
+    <string name="overlay_kind_suggestion">Suggestion</string>
+    <string name="overlay_kind_action">Action</string>
+    <string name="overlay_kind_point">Point</string>
+    <string name="overlay_event_format">%1$s: %2$s%3$s%4$s</string>
+</resources>
