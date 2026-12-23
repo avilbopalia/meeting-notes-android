@@ -63,6 +63,10 @@ See `ARCHITECTURE.md` for the design and decisions.
 ./gradlew :app:assembleRelease
 ```
 
+If `./gradlew` is not executable in a fresh checkout, run `chmod +x gradlew`
+(or `sh gradlew ...`). The Gradle wrapper jar and the arm64 Sherpa-onnx native
+libraries are fetched and SHA-256-verified automatically on the first build.
+
 Release packaging fails closed when no release signing is configured; the
 explicit `-PmeetingNotesAllowDebugSigning=true` opt-in is only for sideload
 builds that must keep the existing install signature. See `RELEASE-KEYSTORE.txt`.
