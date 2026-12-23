@@ -20,3 +20,6 @@ keystore.properties
 
 # OS / misc
 .DS_Store
+
+# CodeGraph local index
+.codegraph/
