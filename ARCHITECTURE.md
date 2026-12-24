@@ -16,10 +16,14 @@ Native Kotlin/Jetpack Compose Android app replacing the omalauncher OWL
 - STT: four selectable offline sherpa-onnx models (Settings → Speech recognition,
   each downloaded/repaired independently with exact-size + pinned SHA-256
   verification, storage pre-check, `.part` streaming and cancellation cleanup):
-  **Zipformer EN-20M** (streaming, ~66 MB), **Zipformer Korean** (~132 MB),
-  **Zipformer Multi-lingual** (~339 MB, upstream fp32 decoder), and
-  **Parakeet-TDT-0.6B-v2-int8** (~661 MB; offline recognizer with energy-VAD
-  segmentation + periodic partial re-decode). Sherpa models decode on a
+  **Zipformer EN-20M** (streaming, ~66 MB), **Dolphin Indic Multi** (multi-language
+  CTC, ~104 MB, Hindi/Gujarati and other Indian/regional languages with per-utterance
+  language detection), **Zipformer Multi-lingual** (~339 MB, upstream fp32 decoder),
+  and **Parakeet-TDT-0.6B-v2-int8** (~661 MB; offline recognizer with energy-VAD
+  segmentation + periodic partial re-decode). Optional Auto-pick downloads a
+  Whisper-tiny int8 spoken-language detector (~103 MB), buffers the first ~4 s of
+  audio while detecting language, then selects a matching downloaded model and
+  feeds the buffered frames to it so no speech is lost. Sherpa models decode on a
   dedicated thread fed by a bounded queue — the microphone thread never blocks
   on JNI. Android `SpeechRecognizer` is the text-only fallback (no audio file in
   that mode) with per-session generation tokens so stale callbacks/restarts

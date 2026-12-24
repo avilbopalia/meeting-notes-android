@@ -3,15 +3,19 @@ package com.meetingnotes.app.stt
 import android.content.Context
 import java.io.File
 
+enum class SttModelKind { STREAMING_TRANSDUCER, OFFLINE_TRANSDUCER, OFFLINE_CTC }
+
 /** Selectable offline STT models (Settings → Speech recognition). */
 enum class SttModel(
     val dirName: String,
     val label: String,
     val sizeLabel: String,
     val baseUrl: String,
-    val encoderFile: String,
-    val decoderFile: String,
-    val joinerFile: String,
+    val kind: SttModelKind,
+    val encoderFile: String = "",
+    val decoderFile: String = "",
+    val joinerFile: String = "",
+    val singleModelFile: String = "",
     val tokensFile: String = "tokens.txt",
 ) {
     ZIPFORMER(
@@ -19,6 +23,7 @@ enum class SttModel(
         label = "Zipformer EN 20M",
         sizeLabel = "~66 MB · fast streaming",
         baseUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/main/",
+        kind = SttModelKind.STREAMING_TRANSDUCER,
         encoderFile = "encoder-epoch-99-avg-1.int8.onnx",
         decoderFile = "decoder-epoch-99-avg-1.int8.onnx",
         joinerFile = "joiner-epoch-99-avg-1.int8.onnx",
@@ -28,68 +33,82 @@ enum class SttModel(
         label = "Parakeet TDT 0.6B",
         sizeLabel = "~661 MB · best accuracy (heavier)",
         baseUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main/",
+        kind = SttModelKind.OFFLINE_TRANSDUCER,
         encoderFile = "encoder.int8.onnx",
         decoderFile = "decoder.int8.onnx",
         joinerFile = "joiner.int8.onnx",
     ),
-    KOREAN(
-        dirName = "zipformer-korean-2024-06-16",
-        label = "Zipformer Korean",
-        sizeLabel = "~132 MB · Korean",
-        baseUrl = "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-korean-2024-06-16/resolve/main/",
-        encoderFile = "encoder-epoch-99-avg-1.int8.onnx",
-        decoderFile = "decoder-epoch-99-avg-1.int8.onnx",
-        joinerFile = "joiner-epoch-99-avg-1.int8.onnx",
+    INDIC(
+        dirName = "dolphin-base-multi-lang-int8",
+        label = "Dolphin Indic Multi",
+        sizeLabel = "~104 MB · Hindi, Gujarati & more",
+        baseUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/main/",
+        kind = SttModelKind.OFFLINE_CTC,
+        singleModelFile = "model.int8.onnx",
     ),
     MULTI(
         dirName = "zipformer-multi-8lang-2025-02-10",
         label = "Zipformer Multi-lingual",
         sizeLabel = "~339 MB · AR/EN/ID/JA/RU/TH/VI/ZH",
         baseUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10/resolve/main/",
+        kind = SttModelKind.STREAMING_TRANSDUCER,
         encoderFile = "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx",
         // Upstream ships only the fp32 decoder for this model (no .int8.onnx).
         decoderFile = "decoder-epoch-75-avg-11-chunk-16-left-128.onnx",
         joinerFile = "joiner-epoch-75-avg-11-chunk-16-left-128.int8.onnx",
-    ),
+    );
+
+    val fileNames: List<String>
+        get() = buildList {
+            if (encoderFile.isNotEmpty()) add(encoderFile)
+            if (decoderFile.isNotEmpty()) add(decoderFile)
+            if (joinerFile.isNotEmpty()) add(joinerFile)
+            if (singleModelFile.isNotEmpty()) add(singleModelFile)
+            add(tokensFile)
+        }
 }
 
-/** Absolute file paths for one model's four files. */
+/** Absolute file paths for one model's files. */
 data class ModelFiles(
     val model: SttModel,
     val dir: File,
-    val encoder: File,
-    val decoder: File,
-    val joiner: File,
     val tokens: File,
+    val encoder: File? = null,
+    val decoder: File? = null,
+    val joiner: File? = null,
+    val singleModel: File? = null,
 ) {
-    val all: List<File> get() = listOf(encoder, decoder, joiner, tokens)
+    val all: List<File> get() = listOfNotNull(encoder, decoder, joiner, singleModel, tokens)
 }
 
 /**
  * Offline STT model downloads.
  *
- * Four sherpa-onnx models, each with exact upstream sizes and SHA-256 digests
- * (Hugging Face API, verified 2026-12-22) so truncated, corrupt or tampered
- * downloads are rejected instead of trusted by size alone. Downloads delegate
- * to [ModelDownloader] (streaming `.part`, storage pre-check, cancellation cleanup).
+ * Exact upstream sizes and SHA-256 digests (Hugging Face API, verified
+ * 2026-12-22 / 2026-12-24) so truncated, corrupt or tampered downloads are
+ * rejected instead of trusted by size alone. Downloads delegate to
+ * [ModelDownloader] (streaming `.part`, storage pre-check, cancellation cleanup).
  */
 class ModelManager(private val context: Context) {
     private val rootDir: File = File(context.filesDir, "models")
 
     /** Zipformer files (back-compat accessors). */
-    val encoder: File get() = filesFor(SttModel.ZIPFORMER).encoder
-    val decoder: File get() = filesFor(SttModel.ZIPFORMER).decoder
-    val joiner: File get() = filesFor(SttModel.ZIPFORMER).joiner
+    val encoder: File get() = requireNotNull(filesFor(SttModel.ZIPFORMER).encoder)
+    val decoder: File get() = requireNotNull(filesFor(SttModel.ZIPFORMER).decoder)
+    val joiner: File get() = requireNotNull(filesFor(SttModel.ZIPFORMER).joiner)
     val tokens: File get() = filesFor(SttModel.ZIPFORMER).tokens
 
     fun filesFor(model: SttModel): ModelFiles {
         val dir = File(rootDir, model.dirName)
+        fun file(name: String): File? = name.takeIf { it.isNotEmpty() }?.let { File(dir, it) }
         return ModelFiles(
-            model, dir,
-            encoder = File(dir, model.encoderFile),
-            decoder = File(dir, model.decoderFile),
-            joiner = File(dir, model.joinerFile),
+            model = model,
+            dir = dir,
             tokens = File(dir, model.tokensFile),
+            encoder = file(model.encoderFile),
+            decoder = file(model.decoderFile),
+            joiner = file(model.joinerFile),
+            singleModel = file(model.singleModelFile),
         )
     }
 
@@ -140,7 +159,7 @@ class ModelManager(private val context: Context) {
     }
 
     internal companion object {
-        /** Exact upstream sizes (HF resolve content-length, verified 2026-12-22). */
+        /** Exact upstream sizes (HF resolve content-length, verified 2026-12-22 / 2026-12-24). */
         val EXPECTED_SIZES: Map<SttModel, Map<String, Long>> = mapOf(
             SttModel.ZIPFORMER to mapOf(
                 "encoder-epoch-99-avg-1.int8.onnx" to 42_845_182L,
@@ -154,11 +173,9 @@ class ModelManager(private val context: Context) {
                 "joiner.int8.onnx" to 1_739_080L,
                 "tokens.txt" to 9_384L,
             ),
-            SttModel.KOREAN to mapOf(
-                "encoder-epoch-99-avg-1.int8.onnx" to 126_968_852L,
-                "decoder-epoch-99-avg-1.int8.onnx" to 2_844_692L,
-                "joiner-epoch-99-avg-1.int8.onnx" to 2_581_421L,
-                "tokens.txt" to 60_246L,
+            SttModel.INDIC to mapOf(
+                "model.int8.onnx" to 103_729_802L,
+                "tokens.txt" to 504_662L,
             ),
             SttModel.MULTI to mapOf(
                 "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx" to 296_583_597L,
@@ -182,11 +199,9 @@ class ModelManager(private val context: Context) {
                 "joiner.int8.onnx" to "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
                 "tokens.txt" to "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
             ),
-            SttModel.KOREAN to mapOf(
-                "encoder-epoch-99-avg-1.int8.onnx" to "8d0b1aa24fbedd4e3948564ab7facd151b8ce9b0c48fc987c541de2de3af5697",
-                "decoder-epoch-99-avg-1.int8.onnx" to "68ea197936aabd249f38b53a87c775422bca64428ad4427d0e6e8092593e71fb",
-                "joiner-epoch-99-avg-1.int8.onnx" to "128b80a66a1f718488af8560f9d15895109b99ff3e573f0a0130e03774ef1ced",
-                "tokens.txt" to "016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668",
+            SttModel.INDIC to mapOf(
+                "model.int8.onnx" to "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76",
+                "tokens.txt" to "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e",
             ),
             SttModel.MULTI to mapOf(
                 "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx" to "f9001ed7a9e46d0294438c1a30cd7c72d1cc4bdd4e7880edbcda36f67081e32e",

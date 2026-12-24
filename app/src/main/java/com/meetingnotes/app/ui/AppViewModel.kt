@@ -53,7 +53,7 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-enum class DownloadTarget { STT, DIARISATION }
+enum class DownloadTarget { STT, DIARISATION, LANGUAGE_ID }
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MeetingNotesApp
@@ -109,6 +109,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val modelStates = MutableStateFlow(SttModel.entries.associateWith { false })
     val diarisationReady = MutableStateFlow(false)
     val diarisationCorrupt = MutableStateFlow(false)
+    val languageIdReady = MutableStateFlow(false)
+    val languageIdCorrupt = MutableStateFlow(false)
 
     val downloadProgress = MutableStateFlow<Float?>(null)
     val downloadLabel = MutableStateFlow<String?>(null)
@@ -142,6 +144,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             refreshModelStatesNow()
             refreshDiarisationStatesNow()
+            refreshLanguageIdStatesNow()
         }
     }
 
@@ -351,8 +354,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         diarisationCorrupt.value = app.diarisationModels.isCorrupt()
     }
 
+    private fun refreshLanguageIdStatesNow() {
+        languageIdReady.value = app.languageIdModels.isReady()
+        languageIdCorrupt.value = app.languageIdModels.isCorrupt()
+    }
+
     fun setSttModel(model: SttModel) {
         viewModelScope.launch { app.settings.setSttModel(model) }
+    }
+
+    fun setAutoSelectModel(enabled: Boolean) {
+        viewModelScope.launch { app.settings.setAutoSelectModel(enabled) }
     }
 
     fun clearMessage() {
@@ -602,6 +614,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Wipe corrupt/partial language-detector files and download them fresh. */
+    fun repairLanguageId() {
+        if (downloadProgress.value != null) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                app.languageIdModels.deleteAll()
+                refreshLanguageIdStatesNow()
+            }
+            downloadLanguageId()
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { app.settings.setThemeMode(mode) }
     }
@@ -684,6 +708,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             refreshModelStatesNow()
             refreshDiarisationStatesNow()
+            refreshLanguageIdStatesNow()
         }
     }
 
@@ -744,6 +769,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             refresh = { withContext(Dispatchers.IO) { refreshDiarisationStatesNow() } },
         ) { onProgress ->
             app.diarisationModels.download(onProgress)
+        }
+    }
+
+    fun downloadLanguageId() {
+        startDownload(
+            target = DownloadTarget.LANGUAGE_ID,
+            onSuccessMessage = "Language detector ready — auto-pick can now choose the model from speech",
+            failurePrefix = "Language-detector download failed",
+            refresh = { withContext(Dispatchers.IO) { refreshLanguageIdStatesNow() } },
+        ) { onProgress ->
+            app.languageIdModels.download(onProgress)
         }
     }
 

@@ -45,10 +45,12 @@ import com.meetingnotes.app.data.SearchSource
 import com.meetingnotes.app.data.SearchSourcesCodec
 import com.meetingnotes.app.data.SegmentEntity
 import com.meetingnotes.app.stt.AndroidSttEngine
+import com.meetingnotes.app.stt.DolphinSttEngine
 import com.meetingnotes.app.stt.ParakeetSttEngine
 import com.meetingnotes.app.stt.SherpaSttEngine
 import com.meetingnotes.app.stt.SttEngine
 import com.meetingnotes.app.stt.SttModel
+import com.meetingnotes.app.stt.SttModelSelector
 import com.meetingnotes.app.widget.LastMeetingWidget
 import com.meetingnotes.app.worker.DiarisationWorker
 import com.meetingnotes.app.worker.buildSummarizer
@@ -66,10 +68,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 data class LiveSegment(val startMs: Long, val endMs: Long, val text: String)
@@ -131,6 +135,8 @@ class RecordingService : Service() {
     private var audioRecord: AudioRecord? = null
     private var aacRecorder: AacRecorder? = null
     private var audioThread: Thread? = null
+    private var preCaptureThread: Thread? = null
+    @Volatile private var preCaptureStop = false
     private var tickerJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var ttsSpeaker: TtsSpeaker? = null
@@ -379,6 +385,7 @@ class RecordingService : Service() {
         // Best-effort finalize if the system kills us mid-recording. Use the
         // process-lifetime scope so it is not tied to this destroyed service.
         Thread({
+            runCatching { stopPreCapture() }
             runCatching { stopPlaybackCapture() }
             runCatching { rec?.stop(); rec?.release() }
             runCatching { audioT?.join(1_500) }
@@ -651,6 +658,72 @@ class RecordingService : Service() {
             ?: create(MediaRecorder.AudioSource.MIC)
     }
 
+    /** Stops and joins the temporary auto-language probe capture thread. */
+    private fun stopPreCapture() {
+        preCaptureStop = true
+        val thread = preCaptureThread
+        preCaptureThread = null
+        runCatching { thread?.join(600) }
+    }
+
+    /**
+     * Starts a short-lived mic reader that keeps draining AudioRecord while the
+     * language detector runs, so no speech is dropped before the chosen engine
+     * takes over.
+     */
+    private fun startPreCapture(
+        rec: AudioRecord,
+        frames: MutableList<ShortArray>,
+        sampleCount: AtomicLong,
+    ) {
+        preCaptureStop = false
+        preCaptureThread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            val buffer = ShortArray(1600)
+            var consecutiveErrors = 0
+            while (!preCaptureStop && recording) {
+                val read = runCatching { rec.read(buffer, 0, buffer.size) }.getOrDefault(-1)
+                if (read <= 0) {
+                    if (preCaptureStop || !recording) break
+                    consecutiveErrors += 1
+                    if (consecutiveErrors >= 20) break
+                    runCatching { Thread.sleep(20) }
+                    continue
+                }
+                consecutiveErrors = 0
+                val copy = buffer.copyOf(read)
+                synchronized(frames) {
+                    frames.add(copy)
+                    sampleCount.addAndGet(read.toLong())
+                }
+            }
+        }, "language-probe-capture").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+            start()
+        }
+    }
+
+    private fun snapshotProbeFloats(frames: MutableList<ShortArray>, maxSamples: Int): FloatArray {
+        val out = FloatArray(maxSamples)
+        var offset = 0
+        synchronized(frames) {
+            for (frame in frames) {
+                if (offset >= maxSamples) break
+                val n = minOf(frame.size, maxSamples - offset)
+                for (i in 0 until n) out[offset + i] = frame[i] / 32768f
+                offset += n
+            }
+        }
+        return if (offset == maxSamples) out else out.copyOf(offset)
+    }
+
+    private fun createOfflineEngine(model: SttModel): SttEngine = when (model) {
+        SttModel.PARAKEET -> ParakeetSttEngine(app.modelManager.filesFor(model))
+        SttModel.INDIC -> DolphinSttEngine(app.modelManager.filesFor(model))
+        else -> SherpaSttEngine(app.modelManager.filesFor(model))
+    }
+
     /** Waits for an in-flight startup to finish before an action touches session state. */
     private suspend fun awaitStartup() {
         while (synchronized(lifecycleLock) { startInProgress }) delay(50)
@@ -719,8 +792,14 @@ class RecordingService : Service() {
 
         val settings = app.settings.snapshot()
         participantEnabledSetting = settings.participantEnabled
-        val selectedModel = settings.sttModel
-        val modelAvailable = app.modelManager.isDownloaded(selectedModel)
+        val fallbackModel = settings.sttModel
+        val autoPickWanted = settings.autoSelectModel && settings.enginePref != EnginePref.ANDROID
+        val languageDetectorReady = app.languageIdModels.isReady()
+        val downloadedModels = SttModel.entries.filter { app.modelManager.isDownloaded(it) }
+        val fallbackAvailable = fallbackModel in downloadedModels
+        val autoPickReady = autoPickWanted && languageDetectorReady && downloadedModels.isNotEmpty()
+        var selectedModel = fallbackModel
+        val modelAvailable = fallbackAvailable || autoPickReady
         useSherpa = when (settings.enginePref) {
             EnginePref.SHERPA -> modelAvailable
             EnginePref.ANDROID -> false
@@ -747,18 +826,10 @@ class RecordingService : Service() {
         }
         requestAudioFocus()
 
-        val engineInstance: SttEngine = if (useSherpa) {
-            if (selectedModel == SttModel.PARAKEET) {
-                ParakeetSttEngine(app.modelManager.filesFor(SttModel.PARAKEET))
-            } else {
-                SherpaSttEngine(app.modelManager.filesFor(selectedModel))
-            }
-        } else {
-            AndroidSttEngine(applicationContext, settings.sttLanguageTag)
-        }
-        engine = engineInstance
-
+        var engineInstance: SttEngine
         var preparedRecorder: AudioRecord? = null
+        var bufferedProbeFrames: MutableList<ShortArray>? = null
+        var autoDetectedLanguage: String? = null
         if (useSherpa) {
             preparedRecorder = createAudioRecord()
             if (preparedRecorder == null) {
@@ -767,6 +838,79 @@ class RecordingService : Service() {
             }
             audioRecord = preparedRecorder
             registerAudioDeviceCallback()
+
+            if (autoPickReady) {
+                startForegroundWithNotification("Detecting language…", playbackExpected)
+                RecordingState.flow.update {
+                    it.copy(statusMessage = "Listening to detect the spoken language…")
+                }
+                val recorderStarted = runCatching {
+                    preparedRecorder.startRecording()
+                    preparedRecorder.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                }.getOrDefault(false)
+                if (!recorderStarted) {
+                    failStartupBeforeCommit("Microphone could not be started — recording not started.")
+                    return
+                }
+                val probeFrames = mutableListOf<ShortArray>()
+                val probeSamples = AtomicLong(0L)
+                startPreCapture(preparedRecorder, probeFrames, probeSamples)
+                val probeTargetSamples = AUTO_LANGUAGE_PROBE_MS * 16L
+                val probeDeadline = SystemClock.elapsedRealtime() + AUTO_LANGUAGE_PROBE_MAX_WAIT_MS
+                while (SystemClock.elapsedRealtime() < probeDeadline) {
+                    if (synchronized(lifecycleLock) { stopRequested } || !recording) {
+                        stopPreCapture()
+                        failStartupBeforeCommit(null)
+                        return
+                    }
+                    if (probeSamples.get() >= probeTargetSamples) break
+                    delay(25)
+                }
+                val probeFloats = snapshotProbeFloats(probeFrames, probeTargetSamples.toInt())
+                val probeRms = if (probeFloats.isNotEmpty()) {
+                    var sum = 0.0
+                    for (sample in probeFloats) sum += sample.toDouble() * sample
+                    kotlin.math.sqrt(sum / probeFloats.size).toFloat()
+                } else {
+                    0f
+                }
+                val detectedLanguage = if (probeFloats.size >= 16_000 && probeRms >= 0.004f) {
+                    withContext(Dispatchers.Default) { app.languageIdModels.detect(probeFloats) }
+                } else {
+                    null
+                }
+                if (synchronized(lifecycleLock) { stopRequested } || !recording) {
+                    stopPreCapture()
+                    failStartupBeforeCommit(null)
+                    return
+                }
+                autoDetectedLanguage = detectedLanguage
+                val chosen = SttModelSelector.pickForLanguage(
+                    languageCode = detectedLanguage,
+                    downloaded = downloadedModels.toSet(),
+                    fallback = fallbackModel,
+                ) ?: fallbackModel
+                selectedModel = if (app.modelManager.isDownloaded(chosen)) {
+                    chosen
+                } else if (downloadedModels.isNotEmpty()) {
+                    downloadedModels.first()
+                } else {
+                    stopPreCapture()
+                    failStartupBeforeCommit("No offline model is available — download one in Settings.")
+                    return
+                }
+                bufferedProbeFrames = probeFrames
+            }
+        }
+
+        engineInstance = if (useSherpa) {
+            createOfflineEngine(selectedModel)
+        } else {
+            AndroidSttEngine(applicationContext, settings.sttLanguageTag)
+        }
+        engine = engineInstance
+
+        if (useSherpa) {
             val pbRec = createPlaybackRecorder()
             if (pbRec != null) {
                 playbackRecorder = pbRec
@@ -855,7 +999,25 @@ class RecordingService : Service() {
                 )
                 recorder.start()
                 aacRecorder = recorder
-                preparedRecorder?.startRecording()
+                val buffered = bufferedProbeFrames
+                if (buffered != null) {
+                    stopPreCapture()
+                    val frames = synchronized(buffered) { buffered.toList() }
+                    buffered.clear()
+                    var totalSamples = 0L
+                    for (frame in frames) {
+                        recorder.writePcm(frame)
+                        val floats = FloatArray(frame.size) { frame[it] / 32768f }
+                        totalSamples += frame.size
+                        val elapsed = (totalSamples * 1000L) / 16_000L
+                        engineInstance.acceptPcm(floats, elapsed)
+                    }
+                    if (totalSamples > 0L) {
+                        startRealtimeMs = SystemClock.elapsedRealtime() - (totalSamples * 1000L) / 16_000L
+                    }
+                } else {
+                    preparedRecorder?.startRecording()
+                }
                 startAudioCaptureLoop(preparedRecorder!!)
             }
 
@@ -882,11 +1044,14 @@ class RecordingService : Service() {
                 meetingId = meetingId,
                 lastMeetingId = it.lastMeetingId,
                 startedAtMs = startedAtWallMs,
-                engineLabel = engineInstance.label +
-                    if (!useSherpa && settings.enginePref == EnginePref.SHERPA)
+                engineLabel = engineInstance.label + when {
+                    useSherpa && autoDetectedLanguage != null ->
+                        " · auto: $autoDetectedLanguage"
+                    !useSherpa && settings.enginePref == EnginePref.SHERPA ->
                         " (Sherpa model not downloaded — install it in Settings)"
-                    else if (!useSherpa) " (no audio file in this mode)"
-                    else "",
+                    !useSherpa -> " (no audio file in this mode)"
+                    else -> ""
+                },
             )
         }
 
@@ -909,6 +1074,7 @@ class RecordingService : Service() {
     ) {
         recording = false
         unregisterAudioDeviceCallback()
+        stopPreCapture()
         stopPlaybackCapture()
         runCatching { audioRecord?.stop(); audioRecord?.release() }
         audioRecord = null
@@ -936,6 +1102,7 @@ class RecordingService : Service() {
         recording = false
         meetingId = -1L
         unregisterAudioDeviceCallback()
+        stopPreCapture()
         stopPlaybackCapture()
         runCatching { audioRecord?.stop(); audioRecord?.release() }
         audioRecord = null
@@ -953,6 +1120,7 @@ class RecordingService : Service() {
                 isPaused = false,
                 meetingId = null,
                 partialText = "",
+                statusMessage = null,
                 participantThinking = false,
                 error = errorMessage ?: it.error,
             )
@@ -1646,6 +1814,8 @@ class RecordingService : Service() {
         private const val NOTIF_ID = 42
         private const val MIN_FREE_STORAGE_BYTES = 20L * 1024L * 1024L
         private const val LEVEL_THROTTLE_MS = 60L
+        private const val AUTO_LANGUAGE_PROBE_MS = 4_000L
+        private const val AUTO_LANGUAGE_PROBE_MAX_WAIT_MS = 8_000L
 
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val KEYWORD_REGEX = Regex("[a-z0-9']+")

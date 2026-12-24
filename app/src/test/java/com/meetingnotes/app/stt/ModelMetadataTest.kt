@@ -11,7 +11,7 @@ class ModelMetadataTest {
     @Test
     fun everySttModelFileHasPinnedSizeAndSha256() {
         for (model in SttModel.entries) {
-            val names = listOf(model.encoderFile, model.decoderFile, model.joinerFile, model.tokensFile)
+            val names = model.fileNames
             val sizes = ModelManager.EXPECTED_SIZES[model]
             val hashes = ModelManager.EXPECTED_SHA256[model]
             assertTrue("missing sizes for $model", sizes != null)
@@ -35,13 +35,28 @@ class ModelMetadataTest {
     }
 
     @Test
+    fun indianModelIsDolphinMultiLanguageHindiGujarati() {
+        val indic = SttModel.INDIC
+        assertEquals(SttModelKind.OFFLINE_CTC, indic.kind)
+        assertEquals("model.int8.onnx", indic.singleModelFile)
+        assertEquals(listOf("model.int8.onnx", "tokens.txt"), indic.fileNames)
+        assertTrue(indic.label.contains("Dolphin"))
+        assertTrue(indic.sizeLabel.contains("Hindi"))
+        assertTrue(indic.sizeLabel.contains("Gujarati"))
+    }
+
+    @Test
     fun totalExpectedSizesAreOrderedByModelWeight() {
         assertTrue(
             ModelManager.EXPECTED_SIZES[SttModel.ZIPFORMER]!!.values.sum() <
-                ModelManager.EXPECTED_SIZES[SttModel.KOREAN]!!.values.sum()
+                ModelManager.EXPECTED_SIZES[SttModel.INDIC]!!.values.sum()
         )
         assertTrue(
-            ModelManager.EXPECTED_SIZES[SttModel.KOREAN]!!.values.sum() <
+            ModelManager.EXPECTED_SIZES[SttModel.INDIC]!!.values.sum() <
+                ModelManager.EXPECTED_SIZES[SttModel.MULTI]!!.values.sum()
+        )
+        assertTrue(
+            ModelManager.EXPECTED_SIZES[SttModel.MULTI]!!.values.sum() <
                 ModelManager.EXPECTED_SIZES[SttModel.PARAKEET]!!.values.sum()
         )
     }

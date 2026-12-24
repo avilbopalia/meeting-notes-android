@@ -102,6 +102,8 @@ fun SettingsScreen(viewModel: AppViewModel) {
     val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
     val diarisationReady by viewModel.diarisationReady.collectAsStateWithLifecycle()
     val diarisationCorrupt by viewModel.diarisationCorrupt.collectAsStateWithLifecycle()
+    val languageIdReady by viewModel.languageIdReady.collectAsStateWithLifecycle()
+    val languageIdCorrupt by viewModel.languageIdCorrupt.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadLabel by viewModel.downloadLabel.collectAsStateWithLifecycle()
     val downloadTarget by viewModel.downloadTarget.collectAsStateWithLifecycle()
@@ -161,6 +163,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
 
     var confirmRepairStt by remember { mutableStateOf<SttModel?>(null) }
     var confirmRepairDiarisation by remember { mutableStateOf(false) }
+    var confirmRepairLanguageId by remember { mutableStateOf(false) }
 
     // Editing endpoint fields invalidates a previous connection test result.
     LaunchedEffect(baseUrl, model, apiKey) { viewModel.clearTestResult() }
@@ -261,10 +264,13 @@ fun SettingsScreen(viewModel: AppViewModel) {
         SpeechRecognitionSection(
             enginePref = settings.enginePref,
             selectedModel = selectedModel,
+            autoSelectModel = settings.autoSelectModel,
             modelStates = modelStates,
             selectedModelCorrupt = selectedModelCorrupt,
             diarisationReady = diarisationReady,
             diarisationCorrupt = diarisationCorrupt,
+            languageIdReady = languageIdReady,
+            languageIdCorrupt = languageIdCorrupt,
             downloadProgress = downloadProgress,
             downloadLabel = downloadLabel,
             downloadTarget = downloadTarget,
@@ -279,11 +285,14 @@ fun SettingsScreen(viewModel: AppViewModel) {
             },
             onEnginePrefSelected = viewModel::setEnginePref,
             onModelSelected = viewModel::setSttModel,
+            onAutoSelectModelChange = viewModel::setAutoSelectModel,
             onDownloadModel = viewModel::downloadModel,
+            onDownloadLanguageId = viewModel::downloadLanguageId,
             onCancelDownload = viewModel::cancelDownload,
             onDownloadDiarisation = viewModel::downloadDiarisation,
             onRepairModel = { confirmRepairStt = it },
             onRepairDiarisation = { confirmRepairDiarisation = true },
+            onRepairLanguageId = { confirmRepairLanguageId = true },
         )
 
         Spacer(Modifier.height(20.dp))
@@ -735,6 +744,25 @@ fun SettingsScreen(viewModel: AppViewModel) {
             },
             dismissButton = {
                 TextButton(onClick = { confirmRepairDiarisation = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (confirmRepairLanguageId) {
+        AlertDialog(
+            onDismissRequest = { confirmRepairLanguageId = false },
+            title = { Text("Repair language detector?") },
+            text = {
+                Text("This deletes the incomplete language-detector files and re-downloads ~103 MB.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRepairLanguageId = false
+                    viewModel.repairLanguageId()
+                }) { Text("Repair") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRepairLanguageId = false }) { Text("Cancel") }
             },
         )
     }

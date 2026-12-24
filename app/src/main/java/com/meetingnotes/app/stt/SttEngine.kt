@@ -12,6 +12,7 @@ import android.speech.SpeechRecognizer
 import com.k2fsa.sherpa.onnx.EndpointConfig
 import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OfflineDolphinModelConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
@@ -84,13 +85,22 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
         this.onError = onError
         try {
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            val modelConfig = requireNotNull(models.encoder) {
+                "Streaming model is missing its encoder file"
+            }
+            val decoder = requireNotNull(models.decoder) {
+                "Streaming model is missing its decoder file"
+            }
+            val joiner = requireNotNull(models.joiner) {
+                "Streaming model is missing its joiner file"
+            }
             val config = OnlineRecognizerConfig(
                 featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
                 modelConfig = OnlineModelConfig(
                     transducer = OnlineTransducerModelConfig(
-                        encoder = models.encoder.absolutePath,
-                        decoder = models.decoder.absolutePath,
-                        joiner = models.joiner.absolutePath,
+                        encoder = modelConfig.absolutePath,
+                        decoder = decoder.absolutePath,
+                        joiner = joiner.absolutePath,
                     ),
                     tokens = models.tokens.absolutePath,
                     numThreads = threads,
@@ -232,16 +242,18 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
 }
 
 /**
- * Offline (non-streaming) NeMo Parakeet-TDT recognizer, segment-simulated:
- * PCM frames queue to a decode thread; an energy VAD cuts segments at
- * ~1.2 s of trailing silence (or 25 s max), each segment is decoded in one
- * shot via OfflineRecognizer. Partials re-decode the in-progress segment
- * every ~3 s when running and queue backlog is healthy. Heavier + more accurate
- * than Zipformer; capture thread never blocks (queue drops oldest frames when full).
+ * Shared offline (non-streaming) VAD-segmented engine: PCM frames queue to a
+ * decode thread; an energy VAD cuts segments at ~1.2 s of trailing silence
+ * (or 25 s max), each segment is decoded in one shot via OfflineRecognizer.
+ * Partials re-decode the in-progress segment every ~3 s when running and queue
+ * backlog is healthy. The capture thread never blocks (queue drops oldest
+ * frames when full).
  */
-class ParakeetSttEngine(private val files: ModelFiles) : SttEngine {
-    override val label: String = "Sherpa-onnx Parakeet (offline)"
-
+private class OfflineSegmentSttEngine(
+    override val label: String,
+    private val recognizerName: String,
+    private val recognizerFactory: (Int) -> OfflineRecognizer,
+) : SttEngine {
     private val lock = Any()
     private var recognizer: OfflineRecognizer? = null
     private var onPartial: ((String) -> Unit)? = null
@@ -274,29 +286,14 @@ class ParakeetSttEngine(private val files: ModelFiles) : SttEngine {
         this.onError = onError
         try {
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-            val config = OfflineRecognizerConfig(
-                featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-                modelConfig = OfflineModelConfig(
-                    transducer = OfflineTransducerModelConfig(
-                        encoder = files.encoder.absolutePath,
-                        decoder = files.decoder.absolutePath,
-                        joiner = files.joiner.absolutePath,
-                    ),
-                    tokens = files.tokens.absolutePath,
-                    numThreads = threads,
-                    provider = "cpu",
-                    modelType = "transducer",
-                ),
-                decodingMethod = "greedy_search",
-                maxActivePaths = 4,
-            )
-            synchronized(lock) { recognizer = OfflineRecognizer(null, config) }
+            val rec = recognizerFactory(threads)
+            synchronized(lock) { recognizer = rec }
         } catch (t: Throwable) {
-            onError("Parakeet recognizer failed to start: ${t.message ?: t.javaClass.simpleName}")
+            onError("$recognizerName recognizer failed to start: ${t.message ?: t.javaClass.simpleName}")
             return
         }
         running = true
-        decodeThread = Thread({ decodeLoop() }, "parakeet-decode")
+        decodeThread = Thread({ decodeLoop() }, "${recognizerName.lowercase(Locale.US)}-decode")
             .apply { isDaemon = true; priority = Thread.MAX_PRIORITY - 2; start() }
     }
 
@@ -437,6 +434,87 @@ class ParakeetSttEngine(private val files: ModelFiles) : SttEngine {
         const val PARTIAL_BACKLOG_LIMIT = 40
         const val ERROR_THROTTLE_MS = 10_000L
     }
+}
+
+/** Offline NeMo Parakeet-TDT recognizer (English, highest accuracy, heavier). */
+class ParakeetSttEngine(files: ModelFiles) : SttEngine {
+    private val impl = OfflineSegmentSttEngine(
+        label = "Sherpa-onnx Parakeet (offline)",
+        recognizerName = "Parakeet",
+        recognizerFactory = { threads ->
+            val encoder = requireNotNull(files.encoder) { "Parakeet is missing its encoder" }
+            val decoder = requireNotNull(files.decoder) { "Parakeet is missing its decoder" }
+            val joiner = requireNotNull(files.joiner) { "Parakeet is missing its joiner" }
+            OfflineRecognizer(
+                null,
+                OfflineRecognizerConfig(
+                    featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                    modelConfig = OfflineModelConfig(
+                        transducer = OfflineTransducerModelConfig(
+                            encoder = encoder.absolutePath,
+                            decoder = decoder.absolutePath,
+                            joiner = joiner.absolutePath,
+                        ),
+                        tokens = files.tokens.absolutePath,
+                        numThreads = threads,
+                        provider = "cpu",
+                        modelType = "transducer",
+                    ),
+                    decodingMethod = "greedy_search",
+                    maxActivePaths = 4,
+                ),
+            )
+        },
+    )
+    override val label: String get() = impl.label
+    override fun start(
+        onPartial: (String) -> Unit,
+        onSegment: (String, Long, Long) -> Unit,
+        onError: (String) -> Unit,
+    ) = impl.start(onPartial, onSegment, onError)
+    override fun acceptPcm(samples: FloatArray, elapsedMs: Long) = impl.acceptPcm(samples, elapsedMs)
+    override fun flushSegment() = impl.flushSegment()
+    override fun setElapsedBase(baseMs: Long) = impl.setElapsedBase(baseMs)
+    override fun stop() = impl.stop()
+}
+
+/**
+ * Dolphin multi-language offline CTC recognizer (Hindi, Gujarati and other
+ * Indian/regional languages). The CTC head detects the spoken language per
+ * utterance; VAD-segmented decoding uses the shared offline engine.
+ */
+class DolphinSttEngine(files: ModelFiles) : SttEngine {
+    private val impl = OfflineSegmentSttEngine(
+        label = "Sherpa-onnx Dolphin Indic (offline)",
+        recognizerName = "Dolphin",
+        recognizerFactory = { threads ->
+            val model = requireNotNull(files.singleModel) { "Dolphin is missing its model file" }
+            OfflineRecognizer(
+                null,
+                OfflineRecognizerConfig(
+                    featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                    modelConfig = OfflineModelConfig(
+                        dolphin = OfflineDolphinModelConfig(model = model.absolutePath),
+                        tokens = files.tokens.absolutePath,
+                        numThreads = threads,
+                        provider = "cpu",
+                    ),
+                    decodingMethod = "greedy_search",
+                    maxActivePaths = 4,
+                ),
+            )
+        },
+    )
+    override val label: String get() = impl.label
+    override fun start(
+        onPartial: (String) -> Unit,
+        onSegment: (String, Long, Long) -> Unit,
+        onError: (String) -> Unit,
+    ) = impl.start(onPartial, onSegment, onError)
+    override fun acceptPcm(samples: FloatArray, elapsedMs: Long) = impl.acceptPcm(samples, elapsedMs)
+    override fun flushSegment() = impl.flushSegment()
+    override fun setElapsedBase(baseMs: Long) = impl.setElapsedBase(baseMs)
+    override fun stop() = impl.stop()
 }
 
 /**

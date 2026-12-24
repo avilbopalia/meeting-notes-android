@@ -23,8 +23,13 @@ change: move items between Implemented and Pending.
 ### Speech recognition (offline, on-device) — Settings model picker
 - **Zipformer EN 20M** (~66 MB, streaming, fast) — default
 - **Parakeet TDT 0.6B int8** (~661 MB, best accuracy, energy-VAD segmentation)
-- **Zipformer Korean** (~132 MB, streaming) and **Zipformer Multi-lingual**
-  AR/EN/ID/JA/RU/TH/VI/ZH (~339 MB, streaming)
+- **Dolphin Indic Multi** (~104 MB, VAD-segmented CTC) — Hindi, Gujarati, Bengali,
+  Marathi, Tamil, Telugu, Punjabi, Odia, Nepali, Urdu and other regional languages;
+  auto-detects the spoken language per utterance (replaces the Korean-only model)
+- **Zipformer Multi-lingual** AR/EN/ID/JA/RU/TH/VI/ZH (~339 MB, streaming)
+- **Auto-pick model from audio** — optional Whisper-tiny language detector
+  (~103 MB) classifies the first ~4 s, picks the matching downloaded model, and
+  still transcribes the buffered speech
 - Android `SpeechRecognizer` text-only fallback (Auto mode before any download)
 - Exact-size + pinned SHA-256 verification, storage pre-check, cancellable `.part`
   downloads, corrupt-model Repair flow per model
@@ -116,7 +121,10 @@ change: move items between Implemented and Pending.
 ## Known limits
 
 - Zipformer transcript is ALL-CAPS (model trait; minutes are normalised by the LLM).
-  Parakeet/Korean/Multi models return natural case.
+  Parakeet/Dolphin/Multi models return natural case.
+- Dolphin Indic model currently maps `gu`/`hi` and other Indic scripts through its
+  CTC language detection; Auto-pick adds ~4 s (plus language-detector inference)
+  before live text begins, with that speech buffered and transcribed afterwards.
 - Build host is aarch64 proot: `aapt2` runs via qemu + amd64 sysroot
   (`~/.gradle/gradle.properties` override) — see `ARCHITECTURE.md`.
 - Sideload builds are debug-signed unless release signing credentials are provided.

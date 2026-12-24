@@ -63,6 +63,8 @@ data class SettingsSnapshot(
     val enginePref: EnginePref = EnginePref.AUTO,
     /** Which offline model to use when Sherpa is active (downloaded separately). */
     val sttModel: SttModel = SttModel.ZIPFORMER,
+    /** Detect the spoken language at recording start and pick a matching offline model. */
+    val autoSelectModel: Boolean = false,
     /** Live AI participant contributions during recording. */
     val participantEnabled: Boolean = true,
     /** Speak AI answers aloud via TTS (off by default; mic may hear it). */
@@ -94,6 +96,7 @@ class SettingsRepository(private val context: Context) {
         val MODEL = stringPreferencesKey("model")
         val ENGINE = stringPreferencesKey("engine_pref")
         val STT_MODEL = stringPreferencesKey("stt_model")
+        val AUTO_SELECT_MODEL = booleanPreferencesKey("auto_select_model")
         val PARTICIPANT = booleanPreferencesKey("participant_enabled")
         val TTS = booleanPreferencesKey("tts_enabled")
         val OVERLAY = booleanPreferencesKey("overlay_enabled")
@@ -118,6 +121,7 @@ class SettingsRepository(private val context: Context) {
                 .getOrDefault(EnginePref.AUTO),
             sttModel = runCatching { SttModel.valueOf(p[Keys.STT_MODEL] ?: "") }
                 .getOrDefault(SttModel.ZIPFORMER),
+            autoSelectModel = p[Keys.AUTO_SELECT_MODEL] ?: false,
             participantEnabled = p[Keys.PARTICIPANT] ?: true,
             ttsEnabled = p[Keys.TTS] ?: false,
             overlayEnabled = p[Keys.OVERLAY] ?: true,
@@ -154,6 +158,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSttModel(model: SttModel) =
         context.dataStore.edit { it[Keys.STT_MODEL] = model.name }
+
+    suspend fun setAutoSelectModel(enabled: Boolean) =
+        context.dataStore.edit { it[Keys.AUTO_SELECT_MODEL] = enabled }
 
     suspend fun setParticipantEnabled(enabled: Boolean) =
         context.dataStore.edit { it[Keys.PARTICIPANT] = enabled }

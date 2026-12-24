@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -28,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,11 +68,11 @@ internal fun sttModelGuide(model: SttModel): SttModelGuide = when (model) {
         speedAccuracy = "Slower · Highest accuracy",
         bestFor = "Best for important English meetings when accuracy matters more than storage or battery.",
     )
-    SttModel.KOREAN -> SttModelGuide(
-        language = "Korean",
-        size = "~132 MB",
-        speedAccuracy = "Fast streaming",
-        bestFor = "Best for Korean-language meetings.",
+    SttModel.INDIC -> SttModelGuide(
+        language = "Hindi, Gujarati, Tamil, Telugu, Marathi, Bengali + more",
+        size = "~104 MB",
+        speedAccuracy = "Offline (VAD) · Auto-detects language",
+        bestFor = "Hindi and Gujarati in one model, plus other Indian languages. Detects the spoken language per utterance.",
     )
     SttModel.MULTI -> SttModelGuide(
         language = "8 languages",
@@ -90,10 +92,32 @@ internal fun speechSetupSummary(
     enginePref: EnginePref,
     selectedModel: SttModel,
     selectedModelReady: Boolean,
+    autoSelectModel: Boolean = false,
+    languageIdReady: Boolean = true,
+    anyOfflineModelReady: Boolean = selectedModelReady,
 ): SpeechSetupSummary = when {
     enginePref == EnginePref.ANDROID -> SpeechSetupSummary(
         title = "Phone built-in",
         detail = "Ready to record. Text only — no audio file is saved, so playback, clips and speaker labels are not available.",
+        needsAction = false,
+    )
+    autoSelectModel && !languageIdReady -> SpeechSetupSummary(
+        title = "Auto language detection · detector missing",
+        detail = if (selectedModelReady) {
+            "Download the language detector in Step 2 to auto-pick models. Until then recordings use ${selectedModel.label}."
+        } else {
+            "Download the language detector in Step 2, or turn auto-pick off. Until then recordings fall back to Phone built-in."
+        },
+        needsAction = true,
+    )
+    autoSelectModel && !anyOfflineModelReady -> SpeechSetupSummary(
+        title = "Auto language detection · no offline model",
+        detail = "Download at least one offline model in Step 2 so auto-pick can choose a model for the spoken language.",
+        needsAction = true,
+    )
+    autoSelectModel -> SpeechSetupSummary(
+        title = "Auto language detection",
+        detail = "Detects the spoken language at the start of recording and picks a matching downloaded model (fallback: ${selectedModel.label}).",
         needsAction = false,
     )
     enginePref == EnginePref.AUTO && selectedModelReady -> SpeechSetupSummary(
@@ -122,10 +146,13 @@ internal fun speechSetupSummary(
 internal fun SpeechRecognitionSection(
     enginePref: EnginePref,
     selectedModel: SttModel,
+    autoSelectModel: Boolean,
     modelStates: Map<SttModel, Boolean>,
     selectedModelCorrupt: Boolean,
     diarisationReady: Boolean,
     diarisationCorrupt: Boolean,
+    languageIdReady: Boolean,
+    languageIdCorrupt: Boolean,
     downloadProgress: Float?,
     downloadLabel: String?,
     downloadTarget: DownloadTarget?,
@@ -135,20 +162,35 @@ internal fun SpeechRecognitionSection(
     onSaveLanguageTag: () -> Unit,
     onEnginePrefSelected: (EnginePref) -> Unit,
     onModelSelected: (SttModel) -> Unit,
+    onAutoSelectModelChange: (Boolean) -> Unit,
     onDownloadModel: (SttModel) -> Unit,
+    onDownloadLanguageId: () -> Unit,
     onCancelDownload: () -> Unit,
     onDownloadDiarisation: () -> Unit,
     onRepairModel: (SttModel) -> Unit,
     onRepairDiarisation: () -> Unit,
+    onRepairLanguageId: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val selectedModelReady = modelStates[selectedModel] == true
+    val anyOfflineModelReady = modelStates.values.any { it }
     val selectedGuide = sttModelGuide(selectedModel)
-    val summary = speechSetupSummary(enginePref, selectedModel, selectedModelReady)
+    val summary = speechSetupSummary(
+        enginePref = enginePref,
+        selectedModel = selectedModel,
+        selectedModelReady = selectedModelReady,
+        autoSelectModel = autoSelectModel,
+        languageIdReady = languageIdReady,
+        anyOfflineModelReady = anyOfflineModelReady,
+    )
     var showModelsForAndroid by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
     val sttDownloadActive = downloadProgress != null && downloadTarget == DownloadTarget.STT
+    val languageIdDownloadActive =
+        downloadProgress != null && downloadTarget == DownloadTarget.LANGUAGE_ID
     val showModelList = enginePref != EnginePref.ANDROID || showModelsForAndroid || sttDownloadActive
+    val showLanguageDetector =
+        (autoSelectModel && enginePref != EnginePref.ANDROID) || languageIdDownloadActive
     val deviceLanguage = Locale.getDefault().toLanguageTag()
     val effectiveLanguage = languageTag.trim().ifEmpty { deviceLanguage }
 
@@ -242,7 +284,9 @@ internal fun SpeechRecognitionSection(
                 showModelsForAndroid = false
                 onEnginePrefSelected(EnginePref.ANDROID)
             }
-            if (enginePref == EnginePref.SHERPA && !selectedModelReady) {
+            if (enginePref == EnginePref.SHERPA && !selectedModelReady &&
+                !(autoSelectModel && languageIdReady && anyOfflineModelReady)
+            ) {
                 CardDivider()
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(
@@ -284,17 +328,137 @@ internal fun SpeechRecognitionSection(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    when (enginePref) {
-                        EnginePref.ANDROID ->
+                    when {
+                        enginePref == EnginePref.ANDROID ->
                             "Phone built-in does not use an offline model. Download one only if you plan to switch to Auto or Offline."
-                        EnginePref.AUTO ->
+                        autoSelectModel ->
+                            "Auto-pick is on. Download the models you want it to choose from; the radio-selected model is the fallback."
+                        enginePref == EnginePref.AUTO ->
                             "Used by Auto when downloaded. You only need one model — choose the language and the speed/accuracy balance you want."
-                        EnginePref.SHERPA ->
+                        else ->
                             "Required for Offline. Choose the language and the speed/accuracy balance you want, then download it."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
+            }
+            CardDivider()
+            val autoPickAllowed = enginePref != EnginePref.ANDROID
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = autoSelectModel,
+                            enabled = autoPickAllowed,
+                            role = Role.Switch,
+                            onValueChange = onAutoSelectModelChange,
+                        )
+                        .semantics(mergeDescendants = true) {},
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Auto-pick model from audio",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (autoPickAllowed) colors.onSurface else colors.onSurfaceVariant,
+                        )
+                        Text(
+                            if (!autoPickAllowed) {
+                                "Not used with Phone built-in. Switch Engine to Auto or Offline to enable."
+                            } else {
+                                "Detects Hindi, Gujarati, English and other supported languages from the audio, then uses a matching downloaded model. Your selected model is the fallback."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = autoSelectModel,
+                        onCheckedChange = null,
+                        enabled = autoPickAllowed,
+                    )
+                }
+                if (showLanguageDetector) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Language detector (Whisper tiny, ~103 MB)",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatusPill(
+                            when {
+                                languageIdReady -> "Ready"
+                                languageIdCorrupt -> "Needs repair"
+                                else -> "Not downloaded"
+                            },
+                            when {
+                                languageIdReady -> PillKind.SUCCESS
+                                languageIdCorrupt -> PillKind.ERROR
+                                else -> PillKind.NEUTRAL
+                            },
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Downloaded once. Required for auto-pick; runs fully on-device and never uploads audio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                    if (languageIdCorrupt) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Language-detector files are incomplete or damaged.\n" +
+                                "Repair deletes them and downloads a fresh ~103 MB copy.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onRepairLanguageId,
+                            enabled = downloadProgress == null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Repair language detector (~103 MB)") }
+                    } else if (!languageIdReady) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onDownloadLanguageId,
+                            enabled = downloadProgress == null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download language detector (~103 MB)")
+                        }
+                    }
+                    if (languageIdDownloadActive) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { downloadProgress ?: 0f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "${((downloadProgress ?: 0f) * 100).toInt()}% \u00b7 ${downloadLabel ?: ""}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(onClick = onCancelDownload) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+                }
             }
             CardDivider()
             if (!showModelList) {
@@ -544,8 +708,9 @@ internal fun SpeechRecognitionSection(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "• Auto: Offline when the selected model is downloaded; otherwise Phone built-in.\n" +
-                            "• Offline (Sherpa): streaming on-device recognition; saves audio; works screen-off; supports playback, clips and speaker labels.\n" +
-                            "• Phone built-in (Android): uses Android SpeechRecognizer (on-device when available); saves transcript only — no audio file, playback, clips or speaker labels; may use network depending on the phone's speech service.",
+                            "• Offline (Sherpa): on-device recognition; saves audio; works screen-off; supports playback, clips and speaker labels.\n" +
+                            "• Phone built-in (Android): uses Android SpeechRecognizer (on-device when available); saves transcript only — no audio file, playback, clips or speaker labels; may use network depending on the phone's speech service.\n" +
+                            "• Auto-pick: records ~4 s at start, runs the Whisper-tiny language detector on-device, then picks a matching downloaded model. Adds a few seconds before live text appears; buffered speech is still transcribed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -555,7 +720,7 @@ internal fun SpeechRecognitionSection(
                     Text(
                         "• Zipformer EN 20M — English, ~66 MB, streaming, fastest, default.\n" +
                             "• Parakeet TDT 0.6B — English, ~661 MB, VAD-segmented offline recognizer; highest accuracy but heavier and slower.\n" +
-                            "• Zipformer Korean — Korean, ~132 MB, streaming.\n" +
+                            "• Dolphin Indic Multi — Hindi, Gujarati, Bengali, Marathi, Tamil, Telugu, Punjabi, Odia, Nepali, Urdu and more; ~104 MB, VAD-segmented CTC; auto-detects the spoken language per utterance. Also covers Korean, Japanese, Russian, Arabic, Indonesian, Thai, Vietnamese and Chinese.\n" +
                             "• Zipformer Multi-lingual — AR/EN/ID/JA/RU/TH/VI/ZH, ~339 MB, streaming.\n" +
                             "Zipformer live transcripts may appear in ALL CAPS; exported minutes are normalised.",
                         style = MaterialTheme.typography.bodySmall,

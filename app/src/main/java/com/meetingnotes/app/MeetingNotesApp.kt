@@ -9,6 +9,7 @@ import com.meetingnotes.app.data.MeetingDatabase
 import com.meetingnotes.app.data.SettingsRepository
 import com.meetingnotes.app.llm.MinutesData
 import com.meetingnotes.app.stt.DiarisationModels
+import com.meetingnotes.app.stt.LanguageIdModels
 import com.meetingnotes.app.stt.ModelManager
 import com.meetingnotes.app.widget.LastMeetingWidget
 import kotlinx.coroutines.CompletableDeferred
@@ -28,6 +29,7 @@ class MeetingNotesApp : Application() {
     lateinit var modelManager: ModelManager
         private set
     val diarisationModels: DiarisationModels by lazy { DiarisationModels(this) }
+    val languageIdModels: LanguageIdModels by lazy { LanguageIdModels(this) }
 
     private val startupRecovery = CompletableDeferred<Unit>()
 

@@ -25,9 +25,12 @@ class SpeechSettingsGuidanceTest {
     }
 
     @Test
-    fun languageModelsDescribeTheirLanguages() {
-        assertEquals("Korean", sttModelGuide(SttModel.KOREAN).language)
-        assertEquals("8 languages", sttModelGuide(SttModel.MULTI).language)
+    fun indianModelMentionsHindiGujaratiAndLanguageDetection() {
+        val guide = sttModelGuide(SttModel.INDIC)
+        assertTrue(guide.language.contains("Hindi"))
+        assertTrue(guide.language.contains("Gujarati"))
+        assertTrue(guide.speedAccuracy.contains("Auto-detects language"))
+        assertTrue(guide.bestFor.contains("Hindi and Gujarati"))
     }
 
     @Test
@@ -49,5 +52,48 @@ class SpeechSettingsGuidanceTest {
         val summary = speechSetupSummary(EnginePref.AUTO, SttModel.ZIPFORMER, selectedModelReady = false)
         assertFalse(summary.needsAction)
         assertEquals("Auto · Phone built-in fallback", summary.title)
+    }
+
+    @Test
+    fun autoPickWithoutLanguageDetectorNeedsAction() {
+        val summary = speechSetupSummary(
+            enginePref = EnginePref.AUTO,
+            selectedModel = SttModel.ZIPFORMER,
+            selectedModelReady = true,
+            autoSelectModel = true,
+            languageIdReady = false,
+            anyOfflineModelReady = true,
+        )
+        assertTrue(summary.needsAction)
+        assertTrue(summary.detail.contains("language detector"))
+    }
+
+    @Test
+    fun autoPickWithoutOfflineModelNeedsAction() {
+        val summary = speechSetupSummary(
+            enginePref = EnginePref.AUTO,
+            selectedModel = SttModel.INDIC,
+            selectedModelReady = false,
+            autoSelectModel = true,
+            languageIdReady = true,
+            anyOfflineModelReady = false,
+        )
+        assertTrue(summary.needsAction)
+        assertTrue(summary.detail.contains("offline model"))
+    }
+
+    @Test
+    fun autoPickReadyExplainsFallback() {
+        val summary = speechSetupSummary(
+            enginePref = EnginePref.AUTO,
+            selectedModel = SttModel.ZIPFORMER,
+            selectedModelReady = true,
+            autoSelectModel = true,
+            languageIdReady = true,
+            anyOfflineModelReady = true,
+        )
+        assertFalse(summary.needsAction)
+        assertEquals("Auto language detection", summary.title)
+        assertTrue(summary.detail.contains("fallback"))
     }
 }
