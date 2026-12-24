@@ -22,11 +22,13 @@ object SttModelSelector {
     ): SttModel? {
         if (downloaded.isEmpty()) return null
         val lang = languageCode?.trim()?.lowercase()?.substringBefore('-')?.takeIf { it.isNotEmpty() }
+        if (lang == null) {
+            return fallback.takeIf { it in downloaded } ?: downloaded.first()
+        }
         val preferred = when (lang) {
             "en" -> listOf(SttModel.ZIPFORMER, SttModel.PARAKEET, SttModel.MULTI)
-            "hi", "gu" -> listOf(SttModel.INDIC, SttModel.MULTI)
-            "ko" -> listOf(SttModel.INDIC, SttModel.MULTI)
-            in INDIC_MODEL_LANGUAGES -> listOf(SttModel.INDIC, SttModel.MULTI)
+            "hi", "gu", "ko" -> listOf(SttModel.INDIC)
+            in INDIC_MODEL_LANGUAGES -> listOf(SttModel.INDIC)
             in MULTI_MODEL_LANGUAGES -> listOf(SttModel.MULTI, SttModel.INDIC)
             else -> listOf(SttModel.INDIC, SttModel.MULTI, SttModel.ZIPFORMER, SttModel.PARAKEET)
         }

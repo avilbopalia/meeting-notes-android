@@ -27,6 +27,7 @@ class SpokenLanguageIdentification(
         } else {
             newFromFile(config)
         }
+        check(ptr != 0L) { "Failed to create SpokenLanguageIdentification" }
     }
 
     protected fun finalize() {

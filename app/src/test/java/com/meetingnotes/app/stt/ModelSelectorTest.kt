@@ -71,4 +71,28 @@ class ModelSelectorTest {
     fun noDownloadedModelsReturnsNull() {
         assertNull(SttModelSelector.pickForLanguage("en", emptySet(), SttModel.ZIPFORMER))
     }
+
+    @Test
+    fun noDetectedLanguageUsesSelectedFallback() {
+        assertEquals(
+            SttModel.ZIPFORMER,
+            SttModelSelector.pickForLanguage(
+                null,
+                setOf(SttModel.INDIC, SttModel.ZIPFORMER),
+                SttModel.ZIPFORMER,
+            ),
+        )
+    }
+
+    @Test
+    fun indicLanguageDoesNotPickUnsupportedMultiModel() {
+        assertEquals(
+            SttModel.ZIPFORMER,
+            SttModelSelector.pickForLanguage(
+                "gu",
+                setOf(SttModel.MULTI, SttModel.ZIPFORMER),
+                SttModel.ZIPFORMER,
+            ),
+        )
+    }
 }

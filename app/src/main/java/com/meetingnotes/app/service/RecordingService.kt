@@ -794,9 +794,13 @@ class RecordingService : Service() {
         participantEnabledSetting = settings.participantEnabled
         val fallbackModel = settings.sttModel
         val autoPickWanted = settings.autoSelectModel && settings.enginePref != EnginePref.ANDROID
-        val languageDetectorReady = app.languageIdModels.isReady()
-        val downloadedModels = SttModel.entries.filter { app.modelManager.isDownloaded(it) }
-        val fallbackAvailable = fallbackModel in downloadedModels
+        val fallbackAvailable = app.modelManager.isDownloaded(fallbackModel)
+        val languageDetectorReady = autoPickWanted && app.languageIdModels.isReady()
+        val downloadedModels = if (autoPickWanted && languageDetectorReady) {
+            SttModel.entries.filter { app.modelManager.isDownloaded(it) }
+        } else {
+            emptyList()
+        }
         val autoPickReady = autoPickWanted && languageDetectorReady && downloadedModels.isNotEmpty()
         var selectedModel = fallbackModel
         val modelAvailable = fallbackAvailable || autoPickReady
@@ -840,7 +844,10 @@ class RecordingService : Service() {
             registerAudioDeviceCallback()
 
             if (autoPickReady) {
-                startForegroundWithNotification("Detecting language…", playbackExpected)
+                runCatching {
+                    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+                        .notify(NOTIF_ID, buildNotification("Detecting language…"))
+                }
                 RecordingState.flow.update {
                     it.copy(statusMessage = "Listening to detect the spoken language…")
                 }
@@ -889,16 +896,13 @@ class RecordingService : Service() {
                     languageCode = detectedLanguage,
                     downloaded = downloadedModels.toSet(),
                     fallback = fallbackModel,
-                ) ?: fallbackModel
-                selectedModel = if (app.modelManager.isDownloaded(chosen)) {
-                    chosen
-                } else if (downloadedModels.isNotEmpty()) {
-                    downloadedModels.first()
-                } else {
+                )
+                if (chosen == null) {
                     stopPreCapture()
                     failStartupBeforeCommit("No offline model is available — download one in Settings.")
                     return
                 }
+                selectedModel = chosen
                 bufferedProbeFrames = probeFrames
             }
         }

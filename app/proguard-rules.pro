@@ -9,6 +9,9 @@
 -keep class com.k2fsa.sherpa.onnx.OnlineStream { *; }
 -keep class com.k2fsa.sherpa.onnx.OfflineRecognizer { *; }
 -keep class com.k2fsa.sherpa.onnx.OfflineStream { *; }
+-keep class com.k2fsa.sherpa.onnx.SpokenLanguageIdentification { *; }
+-keep class com.k2fsa.sherpa.onnx.SpokenLanguageIdentificationConfig { *; }
+-keep class com.k2fsa.sherpa.onnx.SpokenLanguageIdentificationWhisperConfig { *; }
 -keep class com.k2fsa.sherpa.onnx.OfflineSpeakerDiarization { *; }
 -keep class com.k2fsa.sherpa.onnx.FeatureConfig { *; }
 -keep class com.k2fsa.sherpa.onnx.EndpointRule { *; }

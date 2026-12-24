@@ -117,7 +117,11 @@ internal fun speechSetupSummary(
     )
     autoSelectModel -> SpeechSetupSummary(
         title = "Auto language detection",
-        detail = "Detects the spoken language at the start of recording and picks a matching downloaded model (fallback: ${selectedModel.label}).",
+        detail = if (selectedModelReady) {
+            "Detects the spoken language at the start of recording and picks a matching downloaded model (fallback: ${selectedModel.label})."
+        } else {
+            "Detects the spoken language at the start of recording and picks a matching downloaded model."
+        },
         needsAction = false,
     )
     enginePref == EnginePref.AUTO && selectedModelReady -> SpeechSetupSummary(
