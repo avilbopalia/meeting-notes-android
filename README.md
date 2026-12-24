@@ -73,6 +73,25 @@ Release packaging fails closed when no release signing is configured; the
 explicit `-PmeetingNotesAllowDebugSigning=true` opt-in is only for sideload
 builds that must keep the existing install signature. See `RELEASE-KEYSTORE.txt`.
 
+### Automated releases
+
+Pushing to `main` runs `.github/workflows/android-release.yml`:
+
+1. Runs unit tests and builds a signed minified release APK.
+2. If the current `versionName` has not been released yet, tags and releases it; otherwise bumps
+   the patch version and `versionCode` in `app/build.gradle.kts` and commits that bump.
+3. Pushes the `vX.Y.Z` tag and creates a GitHub Release with
+   `MeetingNotes-vX.Y.Z-release.apk`.
+
+Configure these repository secrets once (Settings → Secrets and variables → Actions):
+
+- `ANDROID_KEYSTORE_BASE64` — base64 of `release.jks` (e.g. `base64 -w0 release.jks`)
+- `ANDROID_STORE_PASSWORD`
+- `ANDROID_KEY_ALIAS` — `meetingnotes`
+- `ANDROID_KEY_PASSWORD`
+
+Local builds remain available as a backup and for quick checks.
+
 Host notes: this project's dev environment is an aarch64 proot Linux on the phone.
 Google publishes no linux-aarch64 `aapt2`, so the x86-64 `aapt2` runs under
 `qemu-x86_64` with an amd64 sysroot, wired via `android.aapt2FromMavenOverride`
