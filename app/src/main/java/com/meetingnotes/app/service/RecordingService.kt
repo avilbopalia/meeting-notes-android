@@ -267,8 +267,32 @@ class RecordingService : Service() {
                 }
                 if (shouldStart) {
                     // Must foreground synchronously (ANR window), heavy init happens in the coroutine.
-                    createChannel()
-                    startForegroundWithNotification("Starting\u2026")
+                    // A background caller (e.g. a Quick Settings tile or widget) can be
+                    // rejected here by Android's foreground-service start restrictions;
+                    // handle that as a failed start instead of crashing the process.
+                    try {
+                        createChannel()
+                        startForegroundWithNotification("Starting\u2026")
+                    } catch (t: Throwable) {
+                        synchronized(lifecycleLock) {
+                            recording = false
+                            startInProgress = false
+                            stopRequested = false
+                        }
+                        RecordingState.levelFlow.value = 0f
+                        RecordingState.elapsedFlow.value = 0L
+                        RecordingState.flow.update {
+                            it.copy(
+                                isRecording = false,
+                                isPaused = false,
+                                meetingId = null,
+                                error = "Could not start recording: ${t.message}",
+                            )
+                        }
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
                     scope.launch {
                         try {
                             startRecording()

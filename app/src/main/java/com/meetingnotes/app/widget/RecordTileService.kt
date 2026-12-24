@@ -1,15 +1,12 @@
 package com.meetingnotes.app.widget
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import androidx.core.content.ContextCompat
 import com.meetingnotes.app.MainActivity
 import com.meetingnotes.app.R
 import com.meetingnotes.app.service.RecordingService
@@ -23,10 +20,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * Quick Settings tile: one tap toggles recording (start/stop/resume).
- * Tile state tracks the live recording state while the panel is open.
- * If RECORD_AUDIO permission is missing or the platform refuses a foreground-service
- * start from the tile, we open the app so the user can grant permission / tap record.
+ * Quick Settings tile: tap opens the app when idle, and stops/resumes an active
+ * recording. Starting a microphone foreground service from the Quick Settings
+ * shade is blocked by background-start restrictions on newer Android versions,
+ * so recording is started from the foreground app instead.
  */
 class RecordTileService : TileService() {
     private var scope: CoroutineScope? = null
@@ -55,17 +52,11 @@ class RecordTileService : TileService() {
         super.onClick()
         val state = RecordingState.flow.value
         if (!state.isRecording) {
-            val hasMic = ContextCompat.checkSelfPermission(
-                this, Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!hasMic) {
-                openApp()
-                return
-            }
+            openApp()
+            return
         }
         try {
             when {
-                !state.isRecording -> RecordingService.start(this)
                 state.isPaused -> RecordingService.resume(this)
                 else -> RecordingService.stop(this)
             }
@@ -103,12 +94,12 @@ class RecordTileService : TileService() {
         val state = RecordingState.flow.value
         tile.label = getString(R.string.app_name)
         tile.subtitle = when {
-            !state.isRecording -> "Tap to record"
+            !state.isRecording -> "Tap to open"
             state.isPaused -> "Paused — tap to resume"
             else -> "Recording — tap to stop"
         }
         tile.state = if (state.isRecording && !state.isPaused) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_mic_notification)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_notes)
         tile.contentDescription = tile.subtitle?.toString() ?: tile.label
         tile.updateTile()
     }
