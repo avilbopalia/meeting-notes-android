@@ -214,7 +214,7 @@ class ModelManager(private val context: Context) {
                 "tokens.txt" to "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
             ),
             SttModel.PARAKEET to mapOf(
-                "encoder.int8.onnx" to "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b",
+                "encoder.int8.onnx" to "928beda4b0aeebed5f577a60d7047a798228073fc3d32782ed3e7526f5760353",
                 "decoder.int8.onnx" to "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
                 "joiner.int8.onnx" to "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
                 "tokens.txt" to "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",

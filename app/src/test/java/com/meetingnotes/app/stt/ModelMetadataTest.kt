@@ -40,6 +40,14 @@ class ModelMetadataTest {
     }
 
     @Test
+    fun parakeetEncoderHashMatchesUpstreamLfsOid() {
+        assertEquals(
+            "928beda4b0aeebed5f577a60d7047a798228073fc3d32782ed3e7526f5760353",
+            ModelManager.EXPECTED_SHA256.getValue(SttModel.PARAKEET).getValue("encoder.int8.onnx"),
+        )
+    }
+
+    @Test
     fun indianModelsAreIndicConformerHindiAndGujarati() {
         val hindi = SttModel.HINDI
         val gujarati = SttModel.GUJARATI
