@@ -23,13 +23,15 @@ change: move items between Implemented and Pending.
 ### Speech recognition (offline, on-device) — Settings model picker
 - **Zipformer EN 20M** (~66 MB, streaming, fast) — default
 - **Parakeet TDT 0.6B int8** (~661 MB, best accuracy, energy-VAD segmentation)
-- **Dolphin Indic Multi** (~104 MB, VAD-segmented CTC) — Hindi, Gujarati, Bengali,
-  Marathi, Tamil, Telugu, Punjabi, Odia, Nepali, Urdu and other regional languages;
-  auto-detects the spoken language per utterance (replaces the Korean-only model)
+- **IndicConformer Hindi** (~198 MB, VAD-segmented NeMo CTC) — high-accuracy Hindi
+  with Devanagari output (replaces the Korean-only model)
+- **IndicConformer Gujarati** (~198 MB, VAD-segmented NeMo CTC) — high-accuracy
+  Gujarati with Gujarati-script output
 - **Zipformer Multi-lingual** AR/EN/ID/JA/RU/TH/VI/ZH (~339 MB, streaming)
 - **Auto-pick model from audio** — optional Whisper-tiny language detector
-  (~103 MB) classifies the first ~4 s, picks the matching downloaded model, and
-  still transcribes the buffered speech
+  (~103 MB) classifies the first ~4 s of speech (waiting up to ~12 s for speech),
+  picks the matching downloaded model, and still transcribes the buffered speech;
+  Whisper's Hindi/Urdu confusion is mapped to the Hindi model
 - Android `SpeechRecognizer` text-only fallback (Auto mode before any download)
 - Exact-size + pinned SHA-256 verification, storage pre-check, cancellable `.part`
   downloads, corrupt-model Repair flow per model
@@ -121,10 +123,10 @@ change: move items between Implemented and Pending.
 ## Known limits
 
 - Zipformer transcript is ALL-CAPS (model trait; minutes are normalised by the LLM).
-  Parakeet/Dolphin/Multi models return natural case.
-- Dolphin Indic model currently maps `gu`/`hi` and other Indic scripts through its
-  CTC language detection; Auto-pick adds ~4 s (plus language-detector inference)
-  before live text begins, with that speech buffered and transcribed afterwards.
+  Parakeet/IndicConformer/Multi models return natural case.
+- Auto-pick adds ~4 s of speech (plus language-detector inference) before live
+  text begins, with that speech buffered and transcribed afterwards. Whisper-tiny
+  sometimes labels Hindi as Urdu; both route to IndicConformer Hindi.
 - Build host is aarch64 proot: `aapt2` runs via qemu + amd64 sysroot
   (`~/.gradle/gradle.properties` override) — see `ARCHITECTURE.md`.
 - Sideload builds are debug-signed unless release signing credentials are provided.

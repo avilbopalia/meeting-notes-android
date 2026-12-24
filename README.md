@@ -6,18 +6,20 @@ See `ARCHITECTURE.md` for the design and decisions.
 ## What it does
 
 - **Record** a meeting with live transcription and a sound-level meter.
-  - *Sherpa-onnx offline STT* — four selectable models downloaded from Settings:
-    Zipformer EN 20M (~66 MB, streaming, default), Dolphin Indic Multi (~104 MB,
-    Hindi, Gujarati and other Indian/regional languages with automatic language
-    detection), Zipformer Multi-lingual (~339 MB), and Parakeet TDT 0.6B (~661 MB,
-    offline recognizer with VAD). Every model file is verified against an exact size
-    and pinned SHA-256 digest before use; downloads are cancellable, space-checked,
-    and written via a `.part` file.
+  - *Sherpa-onnx offline STT* — five selectable models downloaded from Settings:
+    Zipformer EN 20M (~66 MB, streaming, default), IndicConformer Hindi (~198 MB)
+    and IndicConformer Gujarati (~198 MB, both VAD-segmented NeMo CTC with
+    high Indic accuracy), Zipformer Multi-lingual (~339 MB), and Parakeet TDT
+    0.6B (~661 MB, offline recognizer with VAD). Every model file is verified
+    against an exact size and pinned SHA-256 digest before use; downloads are
+    cancellable, space-checked, and written via a `.part` file.
   - *Auto-pick model from audio (optional)* — downloads the on-device Whisper-tiny
-    language detector (~103 MB), listens to the first ~4 s of a recording, and
-    picks a matching downloaded model (English → Zipformer/Parakeet,
-    Hindi/Gujarati/Indic → Dolphin, other languages → Multi/Dolphin), falling back
-    to the selected model when detection is unavailable.
+    language detector (~103 MB), listens to the first ~4 s of speech (waiting up
+    to ~12 s for speech to start), and picks a matching downloaded model
+    (English → Zipformer/Parakeet,
+    Hindi → IndicConformer Hindi, Gujarati → IndicConformer Gujarati, other
+    supported languages → Multi-lingual), falling back to the selected model when
+    detection or the matching model is unavailable.
   - *Android SpeechRecognizer (fallback, Auto mode)* — text-only, sessions restart
     automatically; used until a Sherpa model is downloaded or when selected.
   - Runs screen-off in a microphone foreground service and saves the raw audio
@@ -53,8 +55,9 @@ See `ARCHITECTURE.md` for the design and decisions.
 1. Install the latest built APK (`app/build/outputs/apk/release/app-release.apk`).
 2. Settings → Speech recognition → Download an offline model (Wi-Fi). Or skip:
    Auto falls back to Android recognition (text-only). For Hindi/Gujarati use
-   **Dolphin Indic Multi**; optionally turn on **Auto-pick model from audio** and
-   download the ~103 MB language detector to choose models automatically.
+   **IndicConformer Hindi** / **IndicConformer Gujarati**; optionally turn on
+   **Auto-pick model from audio** and download the ~103 MB language detector to
+   choose models automatically.
 3. Settings → Minutes AI: paste your OpenCode Go key → Save API key →
    Save endpoint & model → Test connection.
 4. Record tab → tap mic → allow microphone (+ notifications). Speak to see live

@@ -35,29 +35,30 @@ class ModelMetadataTest {
     }
 
     @Test
-    fun indianModelIsDolphinMultiLanguageHindiGujarati() {
-        val indic = SttModel.INDIC
-        assertEquals(SttModelKind.OFFLINE_CTC, indic.kind)
-        assertEquals("model.int8.onnx", indic.singleModelFile)
-        assertEquals(listOf("model.int8.onnx", "tokens.txt"), indic.fileNames)
-        assertTrue(indic.label.contains("Dolphin"))
-        assertTrue(indic.sizeLabel.contains("Hindi"))
-        assertTrue(indic.sizeLabel.contains("Gujarati"))
+    fun indianModelsAreIndicConformerHindiAndGujarati() {
+        val hindi = SttModel.HINDI
+        val gujarati = SttModel.GUJARATI
+        assertEquals(SttModelKind.OFFLINE_CTC, hindi.kind)
+        assertEquals(SttModelKind.OFFLINE_CTC, gujarati.kind)
+        assertEquals("model.int8.onnx", hindi.singleModelFile)
+        assertEquals("model.int8.onnx", gujarati.singleModelFile)
+        assertEquals(listOf("model.int8.onnx", "tokens.txt"), hindi.fileNames)
+        assertEquals(listOf("model.int8.onnx", "tokens.txt"), gujarati.fileNames)
+        assertTrue(hindi.label.contains("IndicConformer"))
+        assertTrue(gujarati.label.contains("IndicConformer"))
+        assertTrue(hindi.baseUrl.contains("/hi/"))
+        assertTrue(gujarati.baseUrl.contains("/gu/"))
+        assertTrue(hindi.tokensUrl.endsWith("/tokens.txt"))
+        assertTrue(gujarati.tokensUrl.endsWith("/tokens.txt"))
     }
 
     @Test
     fun totalExpectedSizesAreOrderedByModelWeight() {
-        assertTrue(
-            ModelManager.EXPECTED_SIZES[SttModel.ZIPFORMER]!!.values.sum() <
-                ModelManager.EXPECTED_SIZES[SttModel.INDIC]!!.values.sum()
-        )
-        assertTrue(
-            ModelManager.EXPECTED_SIZES[SttModel.INDIC]!!.values.sum() <
-                ModelManager.EXPECTED_SIZES[SttModel.MULTI]!!.values.sum()
-        )
-        assertTrue(
-            ModelManager.EXPECTED_SIZES[SttModel.MULTI]!!.values.sum() <
-                ModelManager.EXPECTED_SIZES[SttModel.PARAKEET]!!.values.sum()
-        )
+        val sizes = SttModel.entries.associateWith { ModelManager.EXPECTED_SIZES[it]!!.values.sum() }
+        assertTrue(sizes.getValue(SttModel.ZIPFORMER) < sizes.getValue(SttModel.HINDI))
+        assertTrue(sizes.getValue(SttModel.ZIPFORMER) < sizes.getValue(SttModel.GUJARATI))
+        assertTrue(sizes.getValue(SttModel.HINDI) < sizes.getValue(SttModel.MULTI))
+        assertTrue(sizes.getValue(SttModel.GUJARATI) < sizes.getValue(SttModel.MULTI))
+        assertTrue(sizes.getValue(SttModel.MULTI) < sizes.getValue(SttModel.PARAKEET))
     }
 }

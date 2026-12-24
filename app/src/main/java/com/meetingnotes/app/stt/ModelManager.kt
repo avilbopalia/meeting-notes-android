@@ -12,6 +12,7 @@ enum class SttModel(
     val sizeLabel: String,
     val baseUrl: String,
     val kind: SttModelKind,
+    val tokensUrl: String = "",
     val encoderFile: String = "",
     val decoderFile: String = "",
     val joinerFile: String = "",
@@ -38,11 +39,21 @@ enum class SttModel(
         decoderFile = "decoder.int8.onnx",
         joinerFile = "joiner.int8.onnx",
     ),
-    INDIC(
-        dirName = "dolphin-base-multi-lang-int8",
-        label = "Dolphin Indic Multi",
-        sizeLabel = "~104 MB · Hindi, Gujarati & more",
-        baseUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/main/",
+    HINDI(
+        dirName = "indicconformer-hi-int8",
+        label = "IndicConformer Hindi",
+        sizeLabel = "~198 MB · Hindi",
+        baseUrl = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/main/hi/",
+        tokensUrl = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/main/tokens.txt",
+        kind = SttModelKind.OFFLINE_CTC,
+        singleModelFile = "model.int8.onnx",
+    ),
+    GUJARATI(
+        dirName = "indicconformer-gu-int8",
+        label = "IndicConformer Gujarati",
+        sizeLabel = "~198 MB · Gujarati",
+        baseUrl = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/main/gu/",
+        tokensUrl = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/main/tokens.txt",
         kind = SttModelKind.OFFLINE_CTC,
         singleModelFile = "model.int8.onnx",
     ),
@@ -143,8 +154,13 @@ class ModelManager(private val context: Context) {
     suspend fun download(model: SttModel, onProgress: (Float, String) -> Unit) {
         val files = filesFor(model)
         val targets = files.all.map { file ->
+            val url = if (file.name == model.tokensFile && model.tokensUrl.isNotEmpty()) {
+                model.tokensUrl
+            } else {
+                model.baseUrl + file.name
+            }
             DownloadTarget(
-                url = model.baseUrl + file.name,
+                url = url,
                 destFile = file,
                 expectedSize = expectedSize(model, file),
                 expectedSha256 = expectedSha256(model, file),
@@ -173,9 +189,13 @@ class ModelManager(private val context: Context) {
                 "joiner.int8.onnx" to 1_739_080L,
                 "tokens.txt" to 9_384L,
             ),
-            SttModel.INDIC to mapOf(
-                "model.int8.onnx" to 103_729_802L,
-                "tokens.txt" to 504_662L,
+            SttModel.HINDI to mapOf(
+                "model.int8.onnx" to 197_595_593L,
+                "tokens.txt" to 67_605L,
+            ),
+            SttModel.GUJARATI to mapOf(
+                "model.int8.onnx" to 197_595_461L,
+                "tokens.txt" to 67_605L,
             ),
             SttModel.MULTI to mapOf(
                 "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx" to 296_583_597L,
@@ -199,9 +219,13 @@ class ModelManager(private val context: Context) {
                 "joiner.int8.onnx" to "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
                 "tokens.txt" to "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
             ),
-            SttModel.INDIC to mapOf(
-                "model.int8.onnx" to "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76",
-                "tokens.txt" to "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e",
+            SttModel.HINDI to mapOf(
+                "model.int8.onnx" to "915c71e04dd7e5378a4057fdebb252b3a587188e4e99db6d7ce0909ad5ad05fa",
+                "tokens.txt" to "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
+            ),
+            SttModel.GUJARATI to mapOf(
+                "model.int8.onnx" to "822ed7f0b809bbd479275bf91c913d05564b88c0d082bbcba2f37999b88cb598",
+                "tokens.txt" to "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
             ),
             SttModel.MULTI to mapOf(
                 "encoder-epoch-75-avg-11-chunk-16-left-128.int8.onnx" to "f9001ed7a9e46d0294438c1a30cd7c72d1cc4bdd4e7880edbcda36f67081e32e",

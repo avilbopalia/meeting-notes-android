@@ -45,7 +45,7 @@ import com.meetingnotes.app.data.SearchSource
 import com.meetingnotes.app.data.SearchSourcesCodec
 import com.meetingnotes.app.data.SegmentEntity
 import com.meetingnotes.app.stt.AndroidSttEngine
-import com.meetingnotes.app.stt.DolphinSttEngine
+import com.meetingnotes.app.stt.IndicConformerSttEngine
 import com.meetingnotes.app.stt.ParakeetSttEngine
 import com.meetingnotes.app.stt.SherpaSttEngine
 import com.meetingnotes.app.stt.SttEngine
@@ -705,22 +705,42 @@ class RecordingService : Service() {
     }
 
     private fun snapshotProbeFloats(frames: MutableList<ShortArray>, maxSamples: Int): FloatArray {
-        val out = FloatArray(maxSamples)
-        var offset = 0
         synchronized(frames) {
+            val total = frames.sumOf { it.size }
+            val take = minOf(total, maxSamples)
+            if (take <= 0) return FloatArray(0)
+            val skip = total - take
+            val out = FloatArray(take)
+            var seen = 0
+            var outOffset = 0
             for (frame in frames) {
-                if (offset >= maxSamples) break
-                val n = minOf(frame.size, maxSamples - offset)
-                for (i in 0 until n) out[offset + i] = frame[i] / 32768f
-                offset += n
+                val frameEnd = seen + frame.size
+                if (frameEnd <= skip) {
+                    seen = frameEnd
+                    continue
+                }
+                val from = maxOf(0, skip - seen)
+                val n = minOf(frame.size - from, take - outOffset)
+                for (i in 0 until n) out[outOffset + i] = frame[from + i] / 32768f
+                outOffset += n
+                seen = frameEnd
+                if (outOffset >= take) break
             }
+            return out
         }
-        return if (offset == maxSamples) out else out.copyOf(offset)
+    }
+
+    private fun rmsOf(samples: FloatArray): Float {
+        if (samples.isEmpty()) return 0f
+        var sum = 0.0
+        for (sample in samples) sum += sample.toDouble() * sample
+        return kotlin.math.sqrt(sum / samples.size).toFloat()
     }
 
     private fun createOfflineEngine(model: SttModel): SttEngine = when (model) {
         SttModel.PARAKEET -> ParakeetSttEngine(app.modelManager.filesFor(model))
-        SttModel.INDIC -> DolphinSttEngine(app.modelManager.filesFor(model))
+        SttModel.HINDI, SttModel.GUJARATI ->
+            IndicConformerSttEngine(app.modelManager.filesFor(model))
         else -> SherpaSttEngine(app.modelManager.filesFor(model))
     }
 
@@ -834,6 +854,7 @@ class RecordingService : Service() {
         var preparedRecorder: AudioRecord? = null
         var bufferedProbeFrames: MutableList<ShortArray>? = null
         var autoDetectedLanguage: String? = null
+        var autoPickNotice: String? = null
         if (useSherpa) {
             preparedRecorder = createAudioRecord()
             if (preparedRecorder == null) {
@@ -862,26 +883,39 @@ class RecordingService : Service() {
                 val probeFrames = mutableListOf<ShortArray>()
                 val probeSamples = AtomicLong(0L)
                 startPreCapture(preparedRecorder, probeFrames, probeSamples)
-                val probeTargetSamples = AUTO_LANGUAGE_PROBE_MS * 16L
+                val probeWindowSamples = AUTO_LANGUAGE_PROBE_MS * 16L
                 val probeDeadline = SystemClock.elapsedRealtime() + AUTO_LANGUAGE_PROBE_MAX_WAIT_MS
+                var probeFloats = FloatArray(0)
+                var probeRms = 0f
+                var waitedPastWindow = false
                 while (SystemClock.elapsedRealtime() < probeDeadline) {
                     if (synchronized(lifecycleLock) { stopRequested } || !recording) {
                         stopPreCapture()
                         failStartupBeforeCommit(null)
                         return
                     }
-                    if (probeSamples.get() >= probeTargetSamples) break
+                    val captured = probeSamples.get()
+                    if (captured >= probeWindowSamples) {
+                        val candidate = snapshotProbeFloats(probeFrames, probeWindowSamples.toInt())
+                        val candidateRms = rmsOf(candidate)
+                        // If the user hasn't started speaking yet, keep listening and slide
+                        // the 4 s detector window forward up to the deadline.
+                        if (candidateRms >= SPEECH_PROBE_RMS_THRESHOLD) {
+                            probeFloats = candidate
+                            probeRms = candidateRms
+                            waitedPastWindow = true
+                            break
+                        }
+                    }
                     delay(25)
                 }
-                val probeFloats = snapshotProbeFloats(probeFrames, probeTargetSamples.toInt())
-                val probeRms = if (probeFloats.isNotEmpty()) {
-                    var sum = 0.0
-                    for (sample in probeFloats) sum += sample.toDouble() * sample
-                    kotlin.math.sqrt(sum / probeFloats.size).toFloat()
-                } else {
-                    0f
+                if (!waitedPastWindow) {
+                    probeFloats = snapshotProbeFloats(probeFrames, probeWindowSamples.toInt())
+                    probeRms = rmsOf(probeFloats)
                 }
-                val detectedLanguage = if (probeFloats.size >= 16_000 && probeRms >= 0.004f) {
+                val detectedLanguage = if (probeFloats.size >= 16_000 &&
+                    probeRms >= SPEECH_PROBE_RMS_THRESHOLD
+                ) {
                     withContext(Dispatchers.Default) { app.languageIdModels.detect(probeFloats) }
                 } else {
                     null
@@ -903,6 +937,21 @@ class RecordingService : Service() {
                     return
                 }
                 selectedModel = chosen
+                autoPickNotice = if (detectedLanguage == null) {
+                    "Language not detected from the first few seconds — using ${chosen.label}."
+                } else {
+                    val preferred = SttModelSelector.preferredModelsForLanguage(detectedLanguage)
+                    if (chosen !in preferred) {
+                        val detectedName = SttModelSelector.languageDisplayName(detectedLanguage)
+                            ?: detectedLanguage
+                        val needed = preferred.firstOrNull()?.label
+                        if (needed != null) {
+                            "Detected $detectedName, but $needed is not downloaded — using ${chosen.label}."
+                        } else {
+                            null
+                        }
+                    } else null
+                }
                 bufferedProbeFrames = probeFrames
             }
         }
@@ -1048,6 +1097,7 @@ class RecordingService : Service() {
                 meetingId = meetingId,
                 lastMeetingId = it.lastMeetingId,
                 startedAtMs = startedAtWallMs,
+                statusMessage = autoPickNotice,
                 engineLabel = engineInstance.label + when {
                     useSherpa && autoDetectedLanguage != null ->
                         " · auto: $autoDetectedLanguage"
@@ -1819,7 +1869,8 @@ class RecordingService : Service() {
         private const val MIN_FREE_STORAGE_BYTES = 20L * 1024L * 1024L
         private const val LEVEL_THROTTLE_MS = 60L
         private const val AUTO_LANGUAGE_PROBE_MS = 4_000L
-        private const val AUTO_LANGUAGE_PROBE_MAX_WAIT_MS = 8_000L
+        private const val AUTO_LANGUAGE_PROBE_MAX_WAIT_MS = 12_000L
+        private const val SPEECH_PROBE_RMS_THRESHOLD = 0.004f
 
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val KEYWORD_REGEX = Regex("[a-z0-9']+")

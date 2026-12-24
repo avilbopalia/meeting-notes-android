@@ -16,26 +16,22 @@ class ModelSelectorTest {
     }
 
     @Test
-    fun hindiAndGujaratiPickIndianDolphinModel() {
+    fun hindiAndUrduConfusionPickIndicConformerHindi() {
         assertEquals(
-            SttModel.INDIC,
+            SttModel.HINDI,
             SttModelSelector.pickForLanguage("hi", allDownloaded, SttModel.ZIPFORMER),
         )
         assertEquals(
-            SttModel.INDIC,
-            SttModelSelector.pickForLanguage("gu-IN", allDownloaded, SttModel.ZIPFORMER),
+            SttModel.HINDI,
+            SttModelSelector.pickForLanguage("ur", allDownloaded, SttModel.ZIPFORMER),
         )
     }
 
     @Test
-    fun otherIndianLanguagesAlsoUseDolphin() {
+    fun gujaratiPicksIndicConformerGujarati() {
         assertEquals(
-            SttModel.INDIC,
-            SttModelSelector.pickForLanguage("mr", allDownloaded, SttModel.ZIPFORMER),
-        )
-        assertEquals(
-            SttModel.INDIC,
-            SttModelSelector.pickForLanguage("ta", allDownloaded, SttModel.ZIPFORMER),
+            SttModel.GUJARATI,
+            SttModelSelector.pickForLanguage("gu-IN", allDownloaded, SttModel.ZIPFORMER),
         )
     }
 
@@ -52,9 +48,9 @@ class ModelSelectorTest {
     }
 
     @Test
-    fun koreanFallsBackToDolphinSinceKoreanZipformerWasRemoved() {
+    fun unsupportedLanguageUsesSelectedFallback() {
         assertEquals(
-            SttModel.INDIC,
+            SttModel.ZIPFORMER,
             SttModelSelector.pickForLanguage("ko", allDownloaded, SttModel.ZIPFORMER),
         )
     }
@@ -78,21 +74,38 @@ class ModelSelectorTest {
             SttModel.ZIPFORMER,
             SttModelSelector.pickForLanguage(
                 null,
-                setOf(SttModel.INDIC, SttModel.ZIPFORMER),
+                setOf(SttModel.HINDI, SttModel.ZIPFORMER),
                 SttModel.ZIPFORMER,
             ),
         )
     }
 
     @Test
-    fun indicLanguageDoesNotPickUnsupportedMultiModel() {
+    fun gujaratiDoesNotPickHindiOrMultiWhenPreferredMissing() {
         assertEquals(
             SttModel.ZIPFORMER,
             SttModelSelector.pickForLanguage(
                 "gu",
-                setOf(SttModel.MULTI, SttModel.ZIPFORMER),
+                setOf(SttModel.HINDI, SttModel.MULTI, SttModel.ZIPFORMER),
                 SttModel.ZIPFORMER,
             ),
         )
+    }
+
+    @Test
+    fun preferredModelsExposeCorrectModelOrder() {
+        assertEquals(
+            listOf(SttModel.ZIPFORMER, SttModel.PARAKEET, SttModel.MULTI),
+            SttModelSelector.preferredModelsForLanguage("en"),
+        )
+        assertEquals(
+            listOf(SttModel.HINDI),
+            SttModelSelector.preferredModelsForLanguage("ur-PK"),
+        )
+        assertEquals(
+            listOf(SttModel.GUJARATI),
+            SttModelSelector.preferredModelsForLanguage("gu"),
+        )
+        assertEquals(emptyList<SttModel>(), SttModelSelector.preferredModelsForLanguage("ko"))
     }
 }

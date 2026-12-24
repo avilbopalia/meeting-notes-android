@@ -68,11 +68,17 @@ internal fun sttModelGuide(model: SttModel): SttModelGuide = when (model) {
         speedAccuracy = "Slower · Highest accuracy",
         bestFor = "Best for important English meetings when accuracy matters more than storage or battery.",
     )
-    SttModel.INDIC -> SttModelGuide(
-        language = "Hindi, Gujarati, Tamil, Telugu, Marathi, Bengali + more",
-        size = "~104 MB",
-        speedAccuracy = "Offline (VAD) · Auto-detects language",
-        bestFor = "Hindi and Gujarati in one model, plus other Indian languages. Detects the spoken language per utterance.",
+    SttModel.HINDI -> SttModelGuide(
+        language = "Hindi",
+        size = "~198 MB",
+        speedAccuracy = "Offline (VAD) · High accuracy",
+        bestFor = "Best for Hindi meetings — outputs Hindi in Devanagari script.",
+    )
+    SttModel.GUJARATI -> SttModelGuide(
+        language = "Gujarati",
+        size = "~198 MB",
+        speedAccuracy = "Offline (VAD) · High accuracy",
+        bestFor = "Best for Gujarati meetings — outputs Gujarati script.",
     )
     SttModel.MULTI -> SttModelGuide(
         language = "8 languages",
@@ -714,7 +720,7 @@ internal fun SpeechRecognitionSection(
                         "• Auto: Offline when the selected model is downloaded; otherwise Phone built-in.\n" +
                             "• Offline (Sherpa): on-device recognition; saves audio; works screen-off; supports playback, clips and speaker labels.\n" +
                             "• Phone built-in (Android): uses Android SpeechRecognizer (on-device when available); saves transcript only — no audio file, playback, clips or speaker labels; may use network depending on the phone's speech service.\n" +
-                            "• Auto-pick: records ~4 s at start, runs the Whisper-tiny language detector on-device, then picks a matching downloaded model. Adds a few seconds before live text appears; buffered speech is still transcribed.",
+                            "• Auto-pick: captures ~4 s of speech at start (waits up to ~12 s for speech), runs the Whisper-tiny language detector on-device, then picks a matching downloaded model. Adds a few seconds before live text appears; buffered speech is still transcribed.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -724,7 +730,8 @@ internal fun SpeechRecognitionSection(
                     Text(
                         "• Zipformer EN 20M — English, ~66 MB, streaming, fastest, default.\n" +
                             "• Parakeet TDT 0.6B — English, ~661 MB, VAD-segmented offline recognizer; highest accuracy but heavier and slower.\n" +
-                            "• Dolphin Indic Multi — Hindi, Gujarati, Bengali, Marathi, Tamil, Telugu, Punjabi, Odia, Nepali, Urdu and more; ~104 MB, VAD-segmented CTC; auto-detects the spoken language per utterance. Also covers Korean, Japanese, Russian, Arabic, Indonesian, Thai, Vietnamese and Chinese.\n" +
+                            "• IndicConformer Hindi — Hindi, ~198 MB, VAD-segmented NeMo CTC; high accuracy, outputs Devanagari script.\n" +
+                            "• IndicConformer Gujarati — Gujarati, ~198 MB, VAD-segmented NeMo CTC; high accuracy, outputs Gujarati script.\n" +
                             "• Zipformer Multi-lingual — AR/EN/ID/JA/RU/TH/VI/ZH, ~339 MB, streaming.\n" +
                             "Zipformer live transcripts may appear in ALL CAPS; exported minutes are normalised.",
                         style = MaterialTheme.typography.bodySmall,

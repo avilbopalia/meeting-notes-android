@@ -13,17 +13,18 @@ Native Kotlin/Jetpack Compose Android app replacing the omalauncher OWL
   the capture thread + AAC (.m4a) beside it as compression, plus Sherpa PCM
   handoff. Read errors back off and terminate the session instead of spinning;
   mic-open failure stops the recording.
-- STT: four selectable offline sherpa-onnx models (Settings → Speech recognition,
+- STT: five selectable offline sherpa-onnx models (Settings → Speech recognition,
   each downloaded/repaired independently with exact-size + pinned SHA-256
   verification, storage pre-check, `.part` streaming and cancellation cleanup):
-  **Zipformer EN-20M** (streaming, ~66 MB), **Dolphin Indic Multi** (multi-language
-  CTC, ~104 MB, Hindi/Gujarati and other Indian/regional languages with per-utterance
-  language detection), **Zipformer Multi-lingual** (~339 MB, upstream fp32 decoder),
-  and **Parakeet-TDT-0.6B-v2-int8** (~661 MB; offline recognizer with energy-VAD
-  segmentation + periodic partial re-decode). Optional Auto-pick downloads a
-  Whisper-tiny int8 spoken-language detector (~103 MB), buffers the first ~4 s of
-  audio while detecting language, then selects a matching downloaded model and
-  feeds the buffered frames to it so no speech is lost. Sherpa models decode on a
+  **Zipformer EN-20M** (streaming, ~66 MB), **IndicConformer Hindi** and
+  **IndicConformer Gujarati** (VAD-segmented NeMo CTC, ~198 MB each, language-
+  specific vocab masks), **Zipformer Multi-lingual** (~339 MB, upstream fp32
+  decoder), and **Parakeet-TDT-0.6B-v2-int8** (~661 MB; offline recognizer with
+  energy-VAD segmentation + periodic partial re-decode). Optional Auto-pick downloads a
+  Whisper-tiny int8 spoken-language detector (~103 MB), buffers up to ~4 s of
+  speech (sliding the window up to ~12 s if the user starts speaking later),
+  then selects a matching downloaded model and feeds the buffered frames to it
+  so no speech is lost. Sherpa models decode on a
   dedicated thread fed by a bounded queue — the microphone thread never blocks
   on JNI. Android `SpeechRecognizer` is the text-only fallback (no audio file in
   that mode) with per-session generation tokens so stale callbacks/restarts

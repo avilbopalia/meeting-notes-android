@@ -25,12 +25,15 @@ class SpeechSettingsGuidanceTest {
     }
 
     @Test
-    fun indianModelMentionsHindiGujaratiAndLanguageDetection() {
-        val guide = sttModelGuide(SttModel.INDIC)
-        assertTrue(guide.language.contains("Hindi"))
-        assertTrue(guide.language.contains("Gujarati"))
-        assertTrue(guide.speedAccuracy.contains("Auto-detects language"))
-        assertTrue(guide.bestFor.contains("Hindi and Gujarati"))
+    fun indianModelsDescribeHindiAndGujaratiSeparately() {
+        val hindi = sttModelGuide(SttModel.HINDI)
+        val gujarati = sttModelGuide(SttModel.GUJARATI)
+        assertEquals("Hindi", hindi.language)
+        assertEquals("Gujarati", gujarati.language)
+        assertTrue(hindi.bestFor.contains("Hindi"))
+        assertTrue(gujarati.bestFor.contains("Gujarati"))
+        assertEquals("~198 MB", hindi.size)
+        assertEquals("~198 MB", gujarati.size)
     }
 
     @Test
@@ -72,7 +75,7 @@ class SpeechSettingsGuidanceTest {
     fun autoPickWithoutOfflineModelNeedsAction() {
         val summary = speechSetupSummary(
             enginePref = EnginePref.AUTO,
-            selectedModel = SttModel.INDIC,
+            selectedModel = SttModel.HINDI,
             selectedModelReady = false,
             autoSelectModel = true,
             languageIdReady = true,

@@ -12,7 +12,7 @@ import android.speech.SpeechRecognizer
 import com.k2fsa.sherpa.onnx.EndpointConfig
 import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineDolphinModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
@@ -479,22 +479,25 @@ class ParakeetSttEngine(files: ModelFiles) : SttEngine {
 }
 
 /**
- * Dolphin multi-language offline CTC recognizer (Hindi, Gujarati and other
- * Indian/regional languages). The CTC head detects the spoken language per
- * utterance; VAD-segmented decoding uses the shared offline engine.
+ * AI4Bharat IndicConformer offline NeMo-CTC recognizer for Hindi or Gujarati.
+ * Each language has its own quantized model with the vocabulary mask baked in,
+ * so the output script stays in the selected language. Uses VAD-segmented
+ * decoding through the shared offline engine.
  */
-class DolphinSttEngine(files: ModelFiles) : SttEngine {
+class IndicConformerSttEngine(files: ModelFiles) : SttEngine {
     private val impl = OfflineSegmentSttEngine(
-        label = "Sherpa-onnx Dolphin Indic (offline)",
-        recognizerName = "Dolphin",
+        label = "Sherpa-onnx ${files.model.label} (offline)",
+        recognizerName = "IndicConformer",
         recognizerFactory = { threads ->
-            val model = requireNotNull(files.singleModel) { "Dolphin is missing its model file" }
+            val model = requireNotNull(files.singleModel) {
+                "IndicConformer is missing its model file"
+            }
             OfflineRecognizer(
                 null,
                 OfflineRecognizerConfig(
                     featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
                     modelConfig = OfflineModelConfig(
-                        dolphin = OfflineDolphinModelConfig(model = model.absolutePath),
+                        nemo = OfflineNemoEncDecCtcModelConfig(model = model.absolutePath),
                         tokens = files.tokens.absolutePath,
                         numThreads = threads,
                         provider = "cpu",
