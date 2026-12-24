@@ -8,10 +8,14 @@ class ModelSelectorTest {
     private val allDownloaded = SttModel.entries.toSet()
 
     @Test
-    fun englishPrefersFastEnglishZipformer() {
+    fun englishPrefersAccurateParakeetWhenDownloaded() {
+        assertEquals(
+            SttModel.PARAKEET,
+            SttModelSelector.pickForLanguage("en-US", allDownloaded, SttModel.MULTI),
+        )
         assertEquals(
             SttModel.ZIPFORMER,
-            SttModelSelector.pickForLanguage("en-US", allDownloaded, SttModel.MULTI),
+            SttModelSelector.pickForLanguage("en-US", setOf(SttModel.ZIPFORMER, SttModel.MULTI), SttModel.MULTI),
         )
     }
 
@@ -95,7 +99,7 @@ class ModelSelectorTest {
     @Test
     fun preferredModelsExposeCorrectModelOrder() {
         assertEquals(
-            listOf(SttModel.ZIPFORMER, SttModel.PARAKEET, SttModel.MULTI),
+            listOf(SttModel.PARAKEET, SttModel.ZIPFORMER, SttModel.MULTI),
             SttModelSelector.preferredModelsForLanguage("en"),
         )
         assertEquals(

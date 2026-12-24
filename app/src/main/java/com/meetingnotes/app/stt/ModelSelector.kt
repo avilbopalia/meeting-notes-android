@@ -15,7 +15,7 @@ object SttModelSelector {
     fun preferredModelsForLanguage(languageCode: String?): List<SttModel> {
         val lang = normalize(languageCode) ?: return emptyList()
         return when (lang) {
-            "en" -> listOf(SttModel.ZIPFORMER, SttModel.PARAKEET, SttModel.MULTI)
+            "en" -> listOf(SttModel.PARAKEET, SttModel.ZIPFORMER, SttModel.MULTI)
             "hi", "ur" -> listOf(SttModel.HINDI)
             "gu" -> listOf(SttModel.GUJARATI)
             in MULTI_MODEL_LANGUAGES -> listOf(SttModel.MULTI)

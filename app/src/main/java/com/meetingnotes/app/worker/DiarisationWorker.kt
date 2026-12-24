@@ -9,6 +9,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.meetingnotes.app.MeetingNotesApp
+import com.meetingnotes.app.service.RecordingState
 import com.meetingnotes.app.stt.DiarisationRunner
 import java.util.UUID
 
@@ -25,6 +26,12 @@ class DiarisationWorker(
     override suspend fun doWork(): Result {
         val meetingId = inputData.getLong(KEY_MEETING_ID, -1L)
         if (meetingId < 0L) return Result.failure()
+        // Never start a CPU-heavy diarisation pass while a new recording is
+        // capturing/decoding speech. Retry when the device is idle again.
+        if (RecordingState.flow.value.isRecording) {
+            Log.i(TAG, "Deferring speaker identification for meeting $meetingId until recording stops")
+            return Result.retry()
+        }
         val app = applicationContext as MeetingNotesApp
         val result = DiarisationRunner.run(app, meetingId)
         return result.fold(

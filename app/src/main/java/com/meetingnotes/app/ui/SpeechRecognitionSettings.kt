@@ -58,15 +58,15 @@ internal fun sttModelGuide(model: SttModel): SttModelGuide = when (model) {
     SttModel.ZIPFORMER -> SttModelGuide(
         language = "English",
         size = "~66 MB",
-        speedAccuracy = "Fast streaming · Good accuracy",
-        bestFor = "Best for everyday English meetings.",
-        recommended = true,
+        speedAccuracy = "Fast streaming · Lower accuracy",
+        bestFor = "Smallest download and fastest live English text; use Parakeet when accuracy matters.",
     )
     SttModel.PARAKEET -> SttModelGuide(
         language = "English",
         size = "~661 MB",
         speedAccuracy = "Slower · Highest accuracy",
-        bestFor = "Best for important English meetings when accuracy matters more than storage or battery.",
+        bestFor = "Recommended for English accuracy on important meetings; uses more storage and battery.",
+        recommended = true,
     )
     SttModel.HINDI -> SttModelGuide(
         language = "Hindi",

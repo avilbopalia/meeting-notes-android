@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Process
 import android.util.Log
 import java.io.BufferedOutputStream
 import java.io.File
@@ -151,6 +152,9 @@ class AacRecorder(
     }
 
     private fun runEncoder() {
+        // AAC is only a compression bonus (WAV is guaranteed). Keep it from
+        // competing with the real-time mic and Sherpa decode threads on phones.
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST) }
         var codec: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var muxerStarted = false

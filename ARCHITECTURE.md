@@ -19,8 +19,13 @@ Native Kotlin/Jetpack Compose Android app replacing the omalauncher OWL
   **Zipformer EN-20M** (streaming, ~66 MB), **IndicConformer Hindi** and
   **IndicConformer Gujarati** (VAD-segmented NeMo CTC, ~198 MB each, language-
   specific vocab masks), **Zipformer Multi-lingual** (~339 MB, upstream fp32
-  decoder), and **Parakeet-TDT-0.6B-v2-int8** (~661 MB; offline recognizer with
-  energy-VAD segmentation + periodic partial re-decode). Optional Auto-pick downloads a
+  decoder), and **Parakeet-TDT-0.6B-v2-int8** (~661 MB; `nemo_transducer`
+  implementation with energy-VAD segmentation capped at 15 s + throttled partial
+  re-decode). Live Zipformer partials are emitted at most every 300 ms, complete
+  transcript snapshots at most every 500 ms (avoids O(n²) growth on long meetings),
+  decode queues hold up to 60 s of bounded backlog, AAC encoding runs at background
+  priority, and speaker diarisation is deferred while another recording is active
+  (single low-priority thread). Optional Auto-pick downloads a
   Whisper-tiny int8 spoken-language detector (~103 MB), buffers up to ~4 s of
   speech (sliding the window up to ~12 s if the user starts speaking later),
   then selects a matching downloaded model and feeds the buffered frames to it

@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.Process
 import com.k2fsa.sherpa.onnx.OfflineSpeakerDiarization
 import com.k2fsa.sherpa.onnx.OfflineSpeakerDiarizationConfig
 import com.k2fsa.sherpa.onnx.OfflineSpeakerSegmentationModelConfig
@@ -94,7 +95,10 @@ object DiarisationRunner {
             }
             require(samples.isNotEmpty()) { "Audio file contains no samples" }
 
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            // Speaker identification is optional background work: keep it from
+            // competing with an active mic/decode path on another recording.
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST) }
+            val threads = 1
             val config = OfflineSpeakerDiarizationConfig(
                 segmentation = OfflineSpeakerSegmentationModelConfig(
                     pyannote = OfflineSpeakerSegmentationPyannoteModelConfig(

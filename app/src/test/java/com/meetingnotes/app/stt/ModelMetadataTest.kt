@@ -35,6 +35,11 @@ class ModelMetadataTest {
     }
 
     @Test
+    fun parakeetUsesNemoTransducerModelType() {
+        assertEquals("nemo_transducer", PARAKEET_MODEL_TYPE)
+    }
+
+    @Test
     fun indianModelsAreIndicConformerHindiAndGujarati() {
         val hindi = SttModel.HINDI
         val gujarati = SttModel.GUJARATI

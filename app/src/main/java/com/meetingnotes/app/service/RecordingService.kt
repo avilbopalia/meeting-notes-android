@@ -196,6 +196,7 @@ class RecordingService : Service() {
     private val segmentsBuffer = mutableListOf<LiveSegment>()
     @Volatile private var wordCount: Int = 0
     private var flushedCount = 0
+    private var lastSegmentsEmitMs = 0L
 
     // Live participant state
     @Volatile private var participantEnabledSetting = true
@@ -541,14 +542,7 @@ class RecordingService : Service() {
                     onSegment = { text, start, end ->
                         if (sessionToken != myToken || paused || !recording) return@start
                         val segment = LiveSegment(start, end, text)
-                        wordCount += WHITESPACE_REGEX.split(text.trim()).count { it.isNotEmpty() }
-                        synchronized(segmentsBuffer) { segmentsBuffer.add(segment) }
-                        RecordingState.flow.update {
-                            it.copy(
-                                partialText = "",
-                                segments = synchronized(segmentsBuffer) { segmentsBuffer.toList() },
-                            )
-                        }
+                        recordSegment(segment)
                         detectSummon(text)
                         scope.launch { flushToDb() }
                         scope.launch { checkPointCoverage(text, end) }
@@ -808,6 +802,7 @@ class RecordingService : Service() {
         overlayDismissed = false
         synchronized(seenBodies) { seenBodies.clear() }
         synchronized(segmentsBuffer) { segmentsBuffer.clear() }
+        lastSegmentsEmitMs = 0L
         wordCount = 0
 
         val settings = app.settings.snapshot()
@@ -989,14 +984,7 @@ class RecordingService : Service() {
                     (!recording && !finalizing)
                 ) return@start
                 val segment = LiveSegment(start, end, text)
-                wordCount += WHITESPACE_REGEX.split(text.trim()).count { it.isNotEmpty() }
-                synchronized(segmentsBuffer) { segmentsBuffer.add(segment) }
-                RecordingState.flow.update {
-                    it.copy(
-                        partialText = "",
-                        segments = synchronized(segmentsBuffer) { segmentsBuffer.toList() },
-                    )
-                }
+                recordSegment(segment)
                 detectSummon(text)
                 scope.launch { flushToDb() }
                 scope.launch { checkPointCoverage(text, end) }
@@ -1606,21 +1594,24 @@ class RecordingService : Service() {
                 }
                 if (fresh.isEmpty()) return@fold
                 val offset = elapsedMs()
-                val entities = fresh.mapIndexed { idx, c ->
-                    ParticipantEventEntity(
-                        meetingId = turnMeetingId,
-                        seq = participantSeq + idx,
-                        offsetMs = offset,
-                        kind = c.kind,
-                        title = c.title,
-                        body = c.body,
-                        answer = c.answer,
-                        searchQuery = c.searchQuery,
-                        searchSourcesJson = SearchSourcesCodec.encode(c.searchSources),
-                        createdAt = System.currentTimeMillis(),
-                    )
+                // Allocate participant sequence numbers atomically with bookmarks,
+                // which can arrive on a different thread while this turn finishes.
+                val entities = synchronized(this@RecordingService) {
+                    fresh.mapIndexed { idx, c ->
+                        ParticipantEventEntity(
+                            meetingId = turnMeetingId,
+                            seq = participantSeq + idx,
+                            offsetMs = offset,
+                            kind = c.kind,
+                            title = c.title,
+                            body = c.body,
+                            answer = c.answer,
+                            searchQuery = c.searchQuery,
+                            searchSourcesJson = SearchSourcesCodec.encode(c.searchSources),
+                            createdAt = System.currentTimeMillis(),
+                        )
+                    }.also { participantSeq += it.size }
                 }
-                participantSeq += entities.size
                 app.database.meetingDao().insertParticipantEvents(entities)
                 if (sessionToken != turnToken || !recording) return@fold
                 val live = entities.map {
@@ -1644,6 +1635,31 @@ class RecordingService : Service() {
                 }
             },
         )
+    }
+
+    /**
+     * Appends one finalized segment to durable/UI state. Full transcript list
+     * snapshots are throttled: copying the entire growing list on every segment
+     * made long meetings progressively slower (O(n²) work on the decode path).
+     * Pause/stop/finalizing always publishes the latest complete snapshot.
+     */
+    private fun recordSegment(segment: LiveSegment) {
+        wordCount += WHITESPACE_REGEX.split(segment.text.trim()).count { it.isNotEmpty() }
+        synchronized(segmentsBuffer) { segmentsBuffer.add(segment) }
+        val shouldPublish = !recording || flushDuringPause ||
+            segment.endMs - lastSegmentsEmitMs >= SEGMENTS_UI_INTERVAL_MS
+        val snapshot = if (shouldPublish) {
+            synchronized(segmentsBuffer) { segmentsBuffer.toList() }
+        } else {
+            null
+        }
+        if (snapshot != null) lastSegmentsEmitMs = segment.endMs
+        RecordingState.flow.update {
+            it.copy(
+                partialText = "",
+                segments = snapshot ?: it.segments,
+            )
+        }
     }
 
     private suspend fun flushToDb() {
@@ -1868,6 +1884,7 @@ class RecordingService : Service() {
         private const val NOTIF_ID = 42
         private const val MIN_FREE_STORAGE_BYTES = 20L * 1024L * 1024L
         private const val LEVEL_THROTTLE_MS = 60L
+        private const val SEGMENTS_UI_INTERVAL_MS = 500L
         private const val AUTO_LANGUAGE_PROBE_MS = 4_000L
         private const val AUTO_LANGUAGE_PROBE_MAX_WAIT_MS = 12_000L
         private const val SPEECH_PROBE_RMS_THRESHOLD = 0.004f

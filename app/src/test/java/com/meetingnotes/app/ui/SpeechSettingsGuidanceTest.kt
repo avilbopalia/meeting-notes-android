@@ -9,17 +9,20 @@ import org.junit.Test
 
 class SpeechSettingsGuidanceTest {
     @Test
-    fun defaultModelIsRecommendedAndPlainLanguage() {
-        val guide = sttModelGuide(SttModel.ZIPFORMER)
-        assertTrue(guide.recommended)
-        assertEquals("English", guide.language)
-        assertEquals("~66 MB", guide.size)
+    fun parakeetIsRecommendedForEnglishAccuracy() {
+        val parakeet = sttModelGuide(SttModel.PARAKEET)
+        val zipformer = sttModelGuide(SttModel.ZIPFORMER)
+        assertTrue(parakeet.recommended)
+        assertFalse(zipformer.recommended)
+        assertEquals("English", parakeet.language)
+        assertEquals("~661 MB", parakeet.size)
+        assertTrue(zipformer.speedAccuracy.contains("Lower accuracy"))
     }
 
     @Test
     fun heavierModelExplainsAccuracyTradeOff() {
         val guide = sttModelGuide(SttModel.PARAKEET)
-        assertFalse(guide.recommended)
+        assertTrue(guide.recommended)
         assertTrue(guide.speedAccuracy.contains("Highest accuracy"))
         assertTrue(guide.speedAccuracy.contains("Slower"))
     }

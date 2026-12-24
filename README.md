@@ -16,10 +16,11 @@ See `ARCHITECTURE.md` for the design and decisions.
   - *Auto-pick model from audio (optional)* — downloads the on-device Whisper-tiny
     language detector (~103 MB), listens to the first ~4 s of speech (waiting up
     to ~12 s for speech to start), and picks a matching downloaded model
-    (English → Zipformer/Parakeet,
-    Hindi → IndicConformer Hindi, Gujarati → IndicConformer Gujarati, other
-    supported languages → Multi-lingual), falling back to the selected model when
-    detection or the matching model is unavailable.
+    (English → Parakeet (accuracy) / Zipformer (speed), Hindi → IndicConformer
+    Hindi, Gujarati → IndicConformer Gujarati, other supported languages →
+    Multi-lingual), falling back to the selected model when detection or the
+    matching model is unavailable. Live partial updates are throttled and offline
+    clips are capped at 15 s to avoid decode backlog on long meetings.
   - *Android SpeechRecognizer (fallback, Auto mode)* — text-only, sessions restart
     automatically; used until a Sherpa model is downloaded or when selected.
   - Runs screen-off in a microphone foreground service and saves the raw audio

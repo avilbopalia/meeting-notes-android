@@ -18,11 +18,12 @@ change: move items between Implemented and Pending.
 - Next-calendar-event card (optional READ_CALENDAR): add as talking point, record now
 - Headset mic connected → capture prefers built-in mic; mid-recording plug-in handled via AudioDeviceCallback
 - Optional headphone-only call/media audio mixing via MediaProjection with per-recording consent
-- Audio priority: mic thread `URGENT_AUDIO`, decode threads high priority, ~1 s AudioRecord buffer
+- Audio priority: mic thread `URGENT_AUDIO`, decode threads high priority, ~1 s AudioRecord buffer; AAC encoder at background priority; live partials throttled; transcript snapshots throttled to avoid O(n²) slowdown; bounded 60 s decode backlog; speaker diarisation deferred while another recording is active
 
 ### Speech recognition (offline, on-device) — Settings model picker
 - **Zipformer EN 20M** (~66 MB, streaming, fast) — default
-- **Parakeet TDT 0.6B int8** (~661 MB, best accuracy, energy-VAD segmentation)
+- **Parakeet TDT 0.6B int8** (~661 MB, best English accuracy, `nemo_transducer`
+  implementation, 15 s energy-VAD segments; preferred over Zipformer when downloaded)
 - **IndicConformer Hindi** (~198 MB, VAD-segmented NeMo CTC) — high-accuracy Hindi
   with Devanagari output (replaces the Korean-only model)
 - **IndicConformer Gujarati** (~198 MB, VAD-segmented NeMo CTC) — high-accuracy

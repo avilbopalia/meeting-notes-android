@@ -65,13 +65,16 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
     private var onSegment: ((String, Long, Long) -> Unit)? = null
     private var onError: ((String) -> Unit)? = null
     private var lastPartial: String = ""
+    private var lastPartialEmitMs: Long = 0L
     private var segmentStartMs: Long = 0
     private var lastElapsedMs: Long = 0
     private var lastErrorReportMs: Long = 0
 
     private data class Frame(val samples: FloatArray, val elapsedMs: Long)
 
-    private val pcmQueue = LinkedBlockingQueue<Frame>(200)
+    // Up to 60 s of bounded backlog so a short parallel CPU spike does not
+    // permanently drop speech. Decode remains responsible for catching up.
+    private val pcmQueue = LinkedBlockingQueue<Frame>(600)
     @Volatile private var running = false
     private var decodeThread: Thread? = null
 
@@ -154,17 +157,28 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
                         return@runCatching
                     }
                     while (rec.isReady(streamLocal)) rec.decode(streamLocal)
-                    val text = rec.getResult(streamLocal).text.trim()
-                    if (running && text != lastPartial) {
-                        lastPartial = text
-                        onPartial?.invoke(text)
-                    }
-                    if (rec.isEndpoint(streamLocal)) {
-                        if (text.isNotBlank()) onSegment?.invoke(text, segmentStartMs, frame.elapsedMs)
-                        rec.reset(streamLocal)
-                        lastPartial = ""
-                        segmentStartMs = frame.elapsedMs
-                        if (running) onPartial?.invoke("")
+                    val endpoint = rec.isEndpoint(streamLocal)
+                    val emitPartial = running && !endpoint &&
+                        pcmQueue.size <= PARTIAL_BACKLOG_LIMIT &&
+                        frame.elapsedMs - lastPartialEmitMs >= PARTIAL_INTERVAL_MS
+                    // Always finalize endpoint text, but throttle live partials: the
+                    // 100 ms audio frames otherwise cause continuous JNI + UI work.
+                    if (endpoint || emitPartial) {
+                        val text = rec.getResult(streamLocal).text.trim()
+                        if (endpoint) {
+                            if (text.isNotBlank()) onSegment?.invoke(text, segmentStartMs, frame.elapsedMs)
+                            rec.reset(streamLocal)
+                            lastPartial = ""
+                            segmentStartMs = frame.elapsedMs
+                            lastPartialEmitMs = frame.elapsedMs
+                            if (running) onPartial?.invoke("")
+                        } else {
+                            lastPartialEmitMs = frame.elapsedMs
+                            if (text != lastPartial) {
+                                lastPartial = text
+                                onPartial?.invoke(text)
+                            }
+                        }
                     }
                 }.onFailure { reportDecodeError(it) }
             }
@@ -210,7 +224,7 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
     override fun stop() {
         running = false
         val thread = decodeThread
-        thread?.join(5_000)
+        thread?.join(10_000)
         if (thread?.isAlive == true) {
             thread.interrupt()
             thread.join(1_000)
@@ -237,6 +251,7 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
 
     private companion object {
         const val PARTIAL_BACKLOG_LIMIT = 40
+        const val PARTIAL_INTERVAL_MS = 300L
         const val ERROR_THROTTLE_MS = 10_000L
     }
 }
@@ -244,8 +259,8 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
 /**
  * Shared offline (non-streaming) VAD-segmented engine: PCM frames queue to a
  * decode thread; an energy VAD cuts segments at ~1.2 s of trailing silence
- * (or 25 s max), each segment is decoded in one shot via OfflineRecognizer.
- * Partials re-decode the in-progress segment every ~3 s when running and queue
+ * (or 15 s max), each segment is decoded in one shot via OfflineRecognizer.
+ * Partials re-decode the in-progress segment every ~4 s when running and queue
  * backlog is healthy. The capture thread never blocks (queue drops oldest
  * frames when full).
  */
@@ -262,12 +277,14 @@ private class OfflineSegmentSttEngine(
 
     private data class Frame(val samples: FloatArray, val elapsedMs: Long)
 
-    private val pcmQueue = LinkedBlockingQueue<Frame>(200)
+    // Up to 60 s of bounded backlog so a short parallel CPU spike does not
+    // permanently drop speech. Decode remains responsible for catching up.
+    private val pcmQueue = LinkedBlockingQueue<Frame>(600)
     @Volatile private var running = false
     private var decodeThread: Thread? = null
 
-    // Current segment audio (grown on demand; capped by the 25 s endpoint).
-    private var segBuf = FloatArray(16_000 * 30)
+    // Current segment audio (grown on demand; capped by the 15 s endpoint).
+    private var segBuf = FloatArray(16_000 * 20)
     private var segLen = 0
     private var segmentStartMs: Long = 0
     private var lastElapsedMs: Long = 0
@@ -326,7 +343,7 @@ private class OfflineSegmentSttEngine(
     override fun stop() {
         running = false
         val thread = decodeThread
-        thread?.join(5_000)
+        thread?.join(10_000)
         if (thread?.isAlive == true) {
             thread.interrupt()
             thread.join(1_000)
@@ -367,9 +384,12 @@ private class OfflineSegmentSttEngine(
                 val segMs = segLen / 16L
                 when {
                     segLen > 0 && silenceRunMs >= 1_200 -> finishSegmentLocked(frame.elapsedMs)
-                    segMs >= 25_000 -> finishSegmentLocked(frame.elapsedMs)
+                    // Keep offline chunks bounded: long one-shot NeMo/Indic clips
+                    // degrade accuracy and repeatedly re-decoding them for partials
+                    // gets progressively slower on long meetings.
+                    segMs >= MAX_SEGMENT_MS -> finishSegmentLocked(frame.elapsedMs)
                     running && pcmQueue.size <= PARTIAL_BACKLOG_LIMIT &&
-                        segMs >= 1_500 && frame.elapsedMs - lastPartialAtMs >= 3_000 ->
+                        segMs >= 1_500 && frame.elapsedMs - lastPartialAtMs >= PARTIAL_INTERVAL_MS ->
                         decodePartialLocked(frame.elapsedMs)
                 }
             }
@@ -432,9 +452,13 @@ private class OfflineSegmentSttEngine(
 
     private companion object {
         const val PARTIAL_BACKLOG_LIMIT = 40
+        const val PARTIAL_INTERVAL_MS = 4_000L
+        const val MAX_SEGMENT_MS = 15_000L
         const val ERROR_THROTTLE_MS = 10_000L
     }
 }
+
+internal const val PARAKEET_MODEL_TYPE = "nemo_transducer"
 
 /** Offline NeMo Parakeet-TDT recognizer (English, highest accuracy, heavier). */
 class ParakeetSttEngine(files: ModelFiles) : SttEngine {
@@ -458,7 +482,10 @@ class ParakeetSttEngine(files: ModelFiles) : SttEngine {
                         tokens = files.tokens.absolutePath,
                         numThreads = threads,
                         provider = "cpu",
-                        modelType = "transducer",
+                        // NVIDIA NeMo Parakeet-TDT must use the NeMo transducer
+                        // implementation; plain "transducer" fails to read its
+                        // decoder metadata (vocab_size).
+                        modelType = PARAKEET_MODEL_TYPE,
                     ),
                     decodingMethod = "greedy_search",
                     maxActivePaths = 4,
