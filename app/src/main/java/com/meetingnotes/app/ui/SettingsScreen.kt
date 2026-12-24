@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
@@ -45,7 +44,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,7 +72,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.meetingnotes.app.data.AppFontFamily
-import com.meetingnotes.app.data.EnginePref
 import com.meetingnotes.app.data.FontScale
 import com.meetingnotes.app.data.LlmProvider
 import com.meetingnotes.app.data.MinutesTemplate
@@ -82,7 +79,6 @@ import com.meetingnotes.app.data.ThemeMode
 import com.meetingnotes.app.stt.SttModel
 import com.meetingnotes.app.util.BatteryExemption
 import com.meetingnotes.app.util.UrlValidator
-import java.util.Locale
 
 private data class EndpointPreset(
     val label: String,
@@ -257,201 +253,38 @@ fun SettingsScreen(viewModel: AppViewModel) {
         Spacer(Modifier.height(20.dp))
 
         // ---- Speech recognition ----
-        SectionHeader("Speech recognition")
-        GroupCard {
-            Column {
-                RadioRow(
-                    title = "Auto",
-                    subtitle = "Sherpa offline when downloaded, else Android recognizer",
-                    selected = settings.enginePref == EnginePref.AUTO,
-                ) { viewModel.setEnginePref(EnginePref.AUTO) }
-                CardDivider()
-                RadioRow(
-                    title = "Sherpa offline",
-                    subtitle = "On-device streaming · screen-off recording with audio",
-                    selected = settings.enginePref == EnginePref.SHERPA,
-                ) { viewModel.setEnginePref(EnginePref.SHERPA) }
-                CardDivider()
-                RadioRow(
-                    title = "Android recognizer",
-                    subtitle = "Phone's built-in speech service · text-only",
-                    selected = settings.enginePref == EnginePref.ANDROID,
-                ) { viewModel.setEnginePref(EnginePref.ANDROID) }
-                CardDivider()
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = sttLanguageTag,
-                            onValueChange = { sttLanguageTag = it },
-                            modifier = Modifier.weight(1f),
-                            label = { Text("Speech & TTS language tag") },
-                            placeholder = { Text("Blank = device default (${Locale.getDefault().toLanguageTag()})") },
-                            supportingText = {
-                                Text("BCP-47 tag (e.g. en-US, ko-KR, de-DE) for Android recognizer & spoken answers. Leave blank for device default.")
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(
-                            onClick = {
-                                val normalized = sttLanguageTag.trim()
-                                sttLanguageTag = normalized
-                                lastSyncedLanguageTag = normalized
-                                viewModel.setSttLanguageTag(normalized)
-                            },
-                            enabled = sttLanguageTag.trim() != settings.sttLanguageTag,
-                        ) { Text("Save") }
-                    }
-                }
-                CardDivider()
-                SttModel.entries.forEachIndexed { idx, sttModel ->
-                    val ready = modelStates[sttModel] == true
-                    RadioRow(
-                        title = sttModel.label,
-                        subtitle = sttModel.sizeLabel,
-                        selected = settings.sttModel == sttModel,
-                        trailing = {
-                            StatusPill(
-                                if (ready) "Ready" else "Not downloaded",
-                                if (ready) PillKind.SUCCESS else PillKind.NEUTRAL,
-                            )
-                        },
-                    ) { viewModel.setSttModel(sttModel) }
-                    if (idx < SttModel.entries.lastIndex) CardDivider()
-                }
-                val selectedModel = settings.sttModel
-                val selectedDownloaded = modelStates[selectedModel] == true
-                val modelIsCorrupt = remember(selectedModel, selectedDownloaded, downloadProgress) {
-                    viewModel.modelCorrupt(selectedModel)
-                }
-                if (modelIsCorrupt) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                        Text(
-                            "Model files are incomplete or damaged at their exact expected sizes.\n" +
-                                "Repair deletes them and downloads a fresh copy.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.error,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = { confirmRepairStt = selectedModel },
-                            enabled = downloadProgress == null,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Repair model (re-download)") }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-                if (!selectedDownloaded || (downloadProgress != null && downloadTarget == DownloadTarget.STT)) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                        if (!selectedDownloaded) {
-                            Button(
-                                onClick = { viewModel.downloadModel(selectedModel) },
-                                enabled = downloadProgress == null,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(Icons.Filled.Download, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Download ${selectedModel.label} (${selectedModel.sizeLabel})")
-                            }
-                        }
-                        if (downloadProgress != null && downloadTarget == DownloadTarget.STT) {
-                            Spacer(Modifier.height(12.dp))
-                            LinearProgressIndicator(
-                                progress = { downloadProgress ?: 0f },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "${((downloadProgress ?: 0f) * 100).toInt()}% \u00b7 ${downloadLabel ?: ""}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedButton(onClick = { viewModel.cancelDownload() }) {
-                                    Text("Cancel")
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-                CardDivider()
-                SettingsRow(
-                    icon = if (diarisationReady) Icons.Filled.Check else Icons.Filled.Download,
-                    title = "Speaker identification",
-                    subtitle = "Labels who spoke after recording \u00b7 ~28 MB \u00b7 WAV & M4A meetings",
-                ) {
-                    StatusPill(
-                        when {
-                            diarisationReady -> "Ready"
-                            diarisationCorrupt -> "Needs repair"
-                            else -> "Not downloaded"
-                        },
-                        when {
-                            diarisationReady -> PillKind.SUCCESS
-                            diarisationCorrupt -> PillKind.ERROR
-                            else -> PillKind.NEUTRAL
-                        },
-                    )
-                }
-                if (diarisationCorrupt) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                        Text(
-                            "Speaker-identification model files are incomplete or damaged.\n" +
-                                "Repair deletes them and downloads a fresh ~28 MB copy.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.error,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = { confirmRepairDiarisation = true },
-                            enabled = downloadProgress == null,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Repair (~28 MB)") }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-                if (!diarisationReady || (downloadProgress != null && downloadTarget == DownloadTarget.DIARISATION)) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                        if (!diarisationReady && !diarisationCorrupt) {
-                            OutlinedButton(
-                                onClick = { viewModel.downloadDiarisation() },
-                                enabled = downloadProgress == null,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("Download speaker models (~28 MB)") }
-                        }
-                        if (downloadProgress != null && downloadTarget == DownloadTarget.DIARISATION) {
-                            Spacer(Modifier.height(12.dp))
-                            LinearProgressIndicator(
-                                progress = { downloadProgress ?: 0f },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "${((downloadProgress ?: 0f) * 100).toInt()}% \u00b7 ${downloadLabel ?: ""}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedButton(onClick = { viewModel.cancelDownload() }) {
-                                    Text("Cancel")
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-            }
+        val selectedModel = settings.sttModel
+        val selectedDownloaded = modelStates[selectedModel] == true
+        val selectedModelCorrupt = remember(selectedModel, selectedDownloaded, downloadProgress) {
+            viewModel.modelCorrupt(selectedModel)
         }
+        SpeechRecognitionSection(
+            enginePref = settings.enginePref,
+            selectedModel = selectedModel,
+            modelStates = modelStates,
+            selectedModelCorrupt = selectedModelCorrupt,
+            diarisationReady = diarisationReady,
+            diarisationCorrupt = diarisationCorrupt,
+            downloadProgress = downloadProgress,
+            downloadLabel = downloadLabel,
+            downloadTarget = downloadTarget,
+            languageTag = sttLanguageTag,
+            savedLanguageTag = settings.sttLanguageTag,
+            onLanguageTagChange = { sttLanguageTag = it },
+            onSaveLanguageTag = {
+                val normalized = sttLanguageTag.trim()
+                sttLanguageTag = normalized
+                lastSyncedLanguageTag = normalized
+                viewModel.setSttLanguageTag(normalized)
+            },
+            onEnginePrefSelected = viewModel::setEnginePref,
+            onModelSelected = viewModel::setSttModel,
+            onDownloadModel = viewModel::downloadModel,
+            onCancelDownload = viewModel::cancelDownload,
+            onDownloadDiarisation = viewModel::downloadDiarisation,
+            onRepairModel = { confirmRepairStt = it },
+            onRepairDiarisation = { confirmRepairDiarisation = true },
+        )
 
         Spacer(Modifier.height(20.dp))
 
