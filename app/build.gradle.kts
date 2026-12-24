@@ -19,8 +19,8 @@ android {
         targetSdk = 35
         // 1.0.0 baseline (2026-12-22 rebase); versionCode stays monotonic so
         // existing installs upgrade in place without losing meetings.
-        versionCode = 35
-        versionName = "1.0.10"
+        versionCode = 36
+        versionName = "1.0.11"
         ndk {
             abiFilters += "arm64-v8a"
         }
