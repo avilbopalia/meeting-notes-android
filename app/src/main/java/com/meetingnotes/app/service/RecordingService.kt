@@ -321,7 +321,7 @@ class RecordingService : Service() {
                                     error = "Could not start recording: ${t.message}",
                                 )
                             }
-                            runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+                            releaseWakeLock()
                             abandonAudioFocus()
                             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                             stopSelf()
@@ -357,9 +357,7 @@ class RecordingService : Service() {
         engine = null
         val aac = aacRecorder
         aacRecorder = null
-        val wl = wakeLock
-        wakeLock = null
-        runCatching { wl?.takeIf { it.isHeld }?.release() }
+        releaseWakeLock()
         abandonAudioFocus()
         val tts = ttsSpeaker
         ttsSpeaker = null
@@ -455,6 +453,7 @@ class RecordingService : Service() {
             }
             if (sessionToken == myToken) {
                 flushToDb()
+                releaseWakeLock()
                 RecordingState.levelFlow.value = 0f
                 RecordingState.flow.update {
                     it.copy(
@@ -526,8 +525,10 @@ class RecordingService : Service() {
             val myToken = sessionToken
             val now = SystemClock.elapsedRealtime()
             totalPausedMs += now - pauseStartedRealtimeMs
+            pauseStartedRealtimeMs = 0L
             paused = false
             pausedByFocusLoss = false
+            acquireWakeLock()
             if (!useSherpa) {
                 // AndroidSTT was stopped on pause; restart it on the session timeline.
                 val frozenElapsed = elapsedMs()
@@ -837,12 +838,7 @@ class RecordingService : Service() {
         createChannel()
         startForegroundWithNotification("Starting…", playbackExpected)
 
-        runCatching {
-            @SuppressLint("WakelockTimeout")
-            wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MeetingNotes:recording")
-                .apply { setReferenceCounted(false); acquire() }
-        }
+        acquireWakeLock()
         requestAudioFocus()
 
         var engineInstance: SttEngine
@@ -1126,6 +1122,7 @@ class RecordingService : Service() {
         engine = null
         runCatching { aacRecorder?.stop() }
         aacRecorder = null
+        releaseWakeLock()
         if (insertedId > 0L) {
             runCatching { app.database.meetingDao().deleteById(insertedId) }
             runCatching {
@@ -1152,7 +1149,7 @@ class RecordingService : Service() {
         engine = null
         runCatching { aacRecorder?.stop() }
         aacRecorder = null
-        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        releaseWakeLock()
         abandonAudioFocus()
         RecordingState.levelFlow.value = 0f
         RecordingState.elapsedFlow.value = 0L
@@ -1371,21 +1368,30 @@ class RecordingService : Service() {
             var lastLevelEmitMs = 0L
             while (recording) {
                 val read = recorder.read(buffer, 0, buffer.size)
+                if (read <= 0) {
+                    if (paused && read == 0) {
+                        Thread.sleep(100)
+                        continue
+                    }
+                    consecutiveReadErrors += 1
+                    if (consecutiveReadErrors >= 20) {
+                        val msg = if (paused) {
+                            "Microphone unavailable while paused \u2014 recording stopped"
+                        } else {
+                            "Microphone read failed \u2014 recording stopped"
+                        }
+                        RecordingState.flow.update { it.copy(error = msg) }
+                        scope.launch { stopRecording() }
+                        break
+                    }
+                    Thread.sleep(if (paused) 100 else 50)
+                    continue
+                }
+                consecutiveReadErrors = 0
                 if (paused) {
                     while (playbackQueue.poll() != null) { /* drain capture audio too */ }
                     continue // drain + discard: no WAV, no STT, clock frozen
                 }
-                if (read <= 0) {
-                    consecutiveReadErrors += 1
-                    if (consecutiveReadErrors >= 20) {
-                        RecordingState.flow.update { it.copy(error = "Microphone read failed \u2014 recording stopped") }
-                        scope.launch { stopRecording() }
-                        break
-                    }
-                    Thread.sleep(50)
-                    continue
-                }
-                consecutiveReadErrors = 0
                 var samples = buffer.copyOf(read)
                 if (playbackRecorder != null) {
                     // Drop chunks that are more than ~250 ms behind the current mic
@@ -1428,6 +1434,18 @@ class RecordingService : Service() {
             var lastSettingsAt = 0L
             while (recording) {
                 val elapsed = elapsedMs()
+                val pausedSnapshot = paused
+                val pausedElapsed = if (pausedSnapshot && pauseStartedRealtimeMs > 0L) {
+                    (SystemClock.elapsedRealtime() - pauseStartedRealtimeMs).coerceAtLeast(0L)
+                } else {
+                    0L
+                }
+                val autoStopReason = checkAutoStopReason(elapsed, pausedSnapshot, pausedElapsed)
+                if (autoStopReason != null) {
+                    RecordingState.flow.update { it.copy(statusMessage = autoStopReason) }
+                    scope.launch { stopRecording() }
+                    break
+                }
                 RecordingState.elapsedFlow.value = elapsed
                 if (elapsed - lastSettingsAt >= 5_000) {
                     // Live toggles: participant/overlay changes apply to the running
@@ -1470,9 +1488,34 @@ class RecordingService : Service() {
                     lastNotifyAt = elapsed
                     updateNotification()
                 }
-                delay(500)
+                delay(if (paused) 2_000 else 500)
             }
         }
+    }
+
+    private fun acquireWakeLock() {
+        runCatching {
+            val previous = synchronized(lifecycleLock) { wakeLock.also { wakeLock = null } }
+            runCatching { previous?.takeIf { it.isHeld }?.release() }
+            val lock = (getSystemService(POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MeetingNotes:recording")
+                .apply {
+                    setReferenceCounted(false)
+                    acquire(WAKE_LOCK_TIMEOUT_MS)
+                }
+            synchronized(lifecycleLock) {
+                if (recording && !paused) {
+                    wakeLock = lock
+                } else {
+                    runCatching { lock.takeIf { it.isHeld }?.release() }
+                }
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = synchronized(lifecycleLock) { wakeLock.also { wakeLock = null } }
+        runCatching { lock?.takeIf { it.isHeld }?.release() }
     }
 
     // ---- Live AI participant ---------------------------------------------------
@@ -1733,7 +1776,7 @@ class RecordingService : Service() {
                 participantThinking = false,
             )
         }
-        runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
+        releaseWakeLock()
         abandonAudioFocus()
         runCatching { ParticipantOverlayService.stop(applicationContext) }
 
@@ -1888,6 +1931,21 @@ class RecordingService : Service() {
         private const val AUTO_LANGUAGE_PROBE_MS = 4_000L
         private const val AUTO_LANGUAGE_PROBE_MAX_WAIT_MS = 12_000L
         private const val SPEECH_PROBE_RMS_THRESHOLD = 0.004f
+        internal const val MAX_RECORDING_DURATION_MS = 4 * 60 * 60 * 1000L
+        internal const val MAX_PAUSED_DURATION_MS = 30 * 60 * 1000L
+        internal const val WAKE_LOCK_TIMEOUT_MS = MAX_RECORDING_DURATION_MS + 5 * 60 * 1000L
+
+        internal fun checkAutoStopReason(
+            elapsedMs: Long,
+            paused: Boolean,
+            pausedElapsedMs: Long,
+        ): String? = when {
+            paused && pausedElapsedMs >= MAX_PAUSED_DURATION_MS ->
+                "Recording auto-stopped after being paused for 30 minutes"
+            !paused && elapsedMs >= MAX_RECORDING_DURATION_MS ->
+                "Recording auto-stopped at the 4-hour safety limit"
+            else -> null
+        }
 
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val KEYWORD_REGEX = Regex("[a-z0-9']+")

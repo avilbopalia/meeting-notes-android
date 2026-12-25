@@ -87,7 +87,9 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
         this.onSegment = onSegment
         this.onError = onError
         try {
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            // Lightweight streaming Zipformer models stay real-time on 1-2 threads;
+            // fewer ONNX Runtime worker threads cut background/screen-off CPU burn.
+            val threads = sherpaStreamingThreadCount(Runtime.getRuntime().availableProcessors())
             val modelConfig = requireNotNull(models.encoder) {
                 "Streaming model is missing its encoder file"
             }
@@ -255,6 +257,9 @@ class SherpaSttEngine(private val models: ModelFiles) : SttEngine {
         const val ERROR_THROTTLE_MS = 10_000L
     }
 }
+
+internal fun sherpaStreamingThreadCount(availableProcessors: Int): Int =
+    availableProcessors.coerceIn(1, 2)
 
 /**
  * Shared offline (non-streaming) VAD-segmented engine: PCM frames queue to a
